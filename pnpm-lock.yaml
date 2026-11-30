@@ -213,8 +213,8 @@ importers:
         specifier: ^9.1.0
         version: 9.1.0
       jsonata:
-        specifier: ^1.8.9
-        version: 1.8.9
+        specifier: ^2.3.0
+        version: 2.3.0
       picocolors:
         specifier: ^1.1.1
         version: 1.1.1
@@ -2017,8 +2017,8 @@ packages:
   json-schema-traverse@1.0.0:
     resolution: {integrity: sha512-NM8/P9n3XjXhIZn1lLhkFaACTOURQXjWhV4BA/RnOv8xvgqtqpAX9IO4mRQxSx1Rlo4tqzeqb0sOlruaOy3dug==}
 
-  jsonata@1.8.9:
-    resolution: {integrity: sha512-Vk6QF2zjeprCS6FXCK/3yTaTbB3wxh6C4Adp4Gt4FJ3e53kGKRLwfTLDWVWfwAHEsVYegsQRgBDUl8TdFSt7Qg==}
+  jsonata@2.3.0:
+    resolution: {integrity: sha512-M2oCpvM32+f70iXmunUmrkASEfSuLkcr/CIZ2VTUOw4+ONSD7Pm9ecw8rocRlX2f/ev/sGgPLjInCZFop7Lhng==}
     engines: {node: '>= 8'}
 
   jsonfile@6.2.1:
@@ -4796,7 +4796,7 @@ snapshots:
 
   json-schema-traverse@1.0.0: {}
 
-  jsonata@1.8.9: {}
+  jsonata@2.3.0: {}
 
   jsonfile@6.2.1:
     dependencies:
