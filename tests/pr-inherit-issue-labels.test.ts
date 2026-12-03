@@ -232,8 +232,9 @@ describe('pr-inherit-issue-labels workflow', () => {
   it('treats a regex metachar in the repo name as a literal in the URL', () => {
     // `$REPO` is interpolated into an ERE. Unescaped, the `.` here is a
     // wildcard and `go-to-k/cdXd` passes as this repo -- a near-miss repo
-    // harvesting labels into ours. The case above cannot catch it with this
-    // repo's own name, where the escaped and raw spellings are identical.
+    // harvesting labels into ours. The URL case further up, which uses this
+    // repo's own name, cannot catch it: there the escaped and raw spellings
+    // are identical.
     const { posted } = run({
       REPO: 'go-to-k/cd.d',
       PR_TITLE: 'fix: x',
