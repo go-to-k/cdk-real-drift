@@ -270,9 +270,12 @@ jobs:
   # first-time contributor's run needs maintainer approval, and a fork token is
   # read-only. Human review of a workflow diff remains the control.
   #
-  # Every PR check in this repo is reachable from `needs:` below: no workflow
-  # here carries a `paths:` filter, and `pr-inherit-issue-labels.yml` runs on
-  # `pull_request_target`, which is not a PR check. So `ci-ok` plus
+  # Every PR check that gates a merge is reachable from `needs:` below: no
+  # workflow here carries a `paths:` filter. The two stage-1 `pull_request`
+  # workflows, `pr-inherit-issue-labels-record.yml` and
+  # `release-pr-staleness-armed.yml`, only hand off to a `workflow_run` stage
+  # (label metadata / a re-run of `release-pr-staleness.yml`) and say nothing
+  # about the PR's content, so they stay outside it. So `ci-ok` plus
   # `pr-title-check.yml`'s `check` is the whole required set.
   ci-ok:
     if: always()
