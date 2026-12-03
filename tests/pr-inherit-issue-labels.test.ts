@@ -51,6 +51,7 @@ import { parse as parseYaml } from 'yaml';
  * The resolve step (go-to-k/cdk-real-drift#1983) was probed the same way:
  * loosening the number regex to `^[0-9]+$` fails 4, accepting a non-member 1,
  * dropping the fork head check 3, dropping the artifact-count check 2.
+ * Interpolating the raw `$REPO` instead of `$repo_re` fails 1.
  */
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const WORKFLOW = join(repoRoot, '.github', 'workflows', 'pr-inherit-issue-labels.yml');
@@ -214,6 +215,41 @@ describe('pr-inherit-issue-labels workflow', () => {
       ISSUE_12: 'bug',
     });
     expect(theirs.posted).toEqual([]);
+  });
+
+  it('still matches a full issue URL when the repo name contains a metachar', () => {
+    // The positive twin of the case below. The negative alone is one-sided: an
+    // OVER-escape that breaks matching outright also passes it.
+    const { posted } = run({
+      REPO: 'go-to-k/cd.d',
+      PR_TITLE: 'fix: x',
+      PR_BODY: 'Closes https://github.com/go-to-k/cd.d/issues/5',
+      ISSUE_5: 'bug',
+    });
+    expect(posted).toEqual(['bug']);
+  });
+
+  it('treats a regex metachar in the repo name as a literal in the URL', () => {
+    // `$REPO` is interpolated into an ERE. Unescaped, the `.` here is a
+    // wildcard and `go-to-k/cdXd` passes as this repo -- a near-miss repo
+    // harvesting labels into ours. The case above cannot catch it with this
+    // repo's own name, where the escaped and raw spellings are identical.
+    const { posted } = run({
+      REPO: 'go-to-k/cd.d',
+      PR_TITLE: 'fix: x',
+      PR_BODY: 'Closes https://github.com/go-to-k/cdXd/issues/5',
+      ISSUE_5: 'bug',
+    });
+    expect(posted).toEqual([]);
+  });
+
+  it('treats the hardcoded `github.com` dot as a literal', () => {
+    const { posted } = run({
+      PR_TITLE: 'fix: x',
+      PR_BODY: 'Closes https://githubXcom/go-to-k/cdk-real-drift/issues/5',
+      ISSUE_5: 'bug',
+    });
+    expect(posted).toEqual([]);
   });
 
   it("posts to THIS PR's labels endpoint, not somewhere else", () => {

@@ -56,6 +56,8 @@ concurrency:
 jobs:
   disarm:
     runs-on: ubuntu-latest
+    # API calls with no checkout.
+    timeout-minutes: 15
     permissions:
       contents: read
       pull-requests: write

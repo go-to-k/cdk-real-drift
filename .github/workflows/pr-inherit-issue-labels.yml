@@ -34,8 +34,8 @@ name: PR inherit issue labels
 # The sole PR-controlled input to the copy itself is the body TEXT: it is
 # fetched server-side with `gh pr view` rather than read from any payload or
 # artifact, and it is scanned for `#<digits>` and the issue URL form, never
-# handed to a shell. Because the body is read when THIS
-# run executes, a run cancelled by a newer edit loses nothing.
+# handed to a shell. Because the body is read when THIS run executes, a run
+# cancelled by a newer edit loses nothing.
 #
 # ADD-ONLY. Labels already on the PR are never removed: a human may have
 # curated them, and this workflow re-runs on every `edited`.
@@ -65,6 +65,8 @@ jobs:
     # superseded by a newer edit, whose own run follows.
     if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    # GitHub API calls with no checkout.
+    timeout-minutes: 15
     permissions:
       # Stage 1's artifact.
       actions: read
@@ -201,8 +203,13 @@ jobs:
           # `|| true` on both greps: `set -o pipefail` plus a no-match grep
           # makes the whole substitution fail, and "this PR closes no issue" is
           # the ordinary case, not an error.
+          #
+          # `$REPO` is interpolated into an ERE, so a `.` in either half of
+          # `owner/name` would act as a wildcard and let a near-miss repo pass
+          # as this one. Escape it rather than trusting today's name.
+          repo_re=$(printf %s "$REPO" | sed 's/[.[\\*^$()+?{|]/\\&/g')
           numbers=$( { printf '%s\n' "$body" \
-            | grep -oiE "\\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\\b[[:space:]]*:?[[:space:]]+(https://github\\.com/$REPO/issues/|#)[0-9]+" \
+            | grep -oiE "\\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\\b[[:space:]]*:?[[:space:]]+(https://github\\.com/$repo_re/issues/|#)[0-9]+" \
             | grep -oE '[0-9]+$' \
             | sort -u; } || true)
 

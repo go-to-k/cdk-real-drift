@@ -88,9 +88,9 @@ prefixed full words are the no-bare-tokens rule applied to a label.
 **The PR inherits them automatically.**
 `.github/workflows/pr-inherit-issue-labels.yml` copies every label of the issues
 a PR closes onto the PR (add-only, minus the release-management family) when the
-PR is opened, reopened, pushed to, or its body edited, reading the labels the issue carries
-AT THAT MOMENT — so label the ISSUE at CLAIM time, before the lane's PR exists,
-never by hand on a PR.
+PR is opened, reopened, pushed to, or its body edited, reading the labels the
+issue carries AT THAT MOMENT — so label the ISSUE at CLAIM time, before the
+lane's PR exists, never by hand on a PR.
 
 ## Scales
 
