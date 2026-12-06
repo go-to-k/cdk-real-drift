@@ -22,7 +22,7 @@
     "url": "https://github.com/go-to-k/cdk-real-drift/issues"
   },
   "type": "module",
-  "packageManager": "pnpm@11.14.0",
+  "packageManager": "pnpm@12.26.0",
   "keywords": [
     "cdk",
     "cloudformation",
