@@ -421,7 +421,7 @@ function makeRepo(files: Record<string, string>): Repo {
 
 function runCheck(repo: Repo, overrides: Record<string, string> = {}) {
   try {
-    // Plain `node`: this repo pins Node 24 (`.node-version`), which strips type
+    // Plain `node`: this repo pins Node 26 (`.node-version`), which strips type
     // annotations by default, and the CI job runs the script the same way. A
     // runner whose node cannot strip types fails LOUDLY here.
     const stdout = execFileSync('node', [SCRIPT], {
