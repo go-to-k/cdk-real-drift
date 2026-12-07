@@ -95,6 +95,18 @@ describe('release-please v0 fence', () => {
     // a pushed branch could edit this file and publish.
     expect(publish.environment).toBe('npm-publish');
 
+    // Build release-please's computed commit, not whatever the tag points at
+    // (a tag pushed ahead of the release would be adopted), and refuse a tag
+    // that disagrees with it.
+    const publishSteps: Array<{ uses?: string; run?: string; with?: Record<string, unknown> }> =
+      publish.steps;
+    expect(publishSteps.find((s) => s.uses?.startsWith('actions/checkout@'))?.with?.ref).toBe(
+      '${{ needs.release-please.outputs.sha }}',
+    );
+    const tagGuard = publishSteps.find((s) => s.run?.includes('"$tagged" != "$SHA"'));
+    expect(tagGuard, 'tag-commit guard step missing from the publish job').toBeDefined();
+    expect(tagGuard!.run!).toMatch(/if \[ "\$tagged" != "\$SHA" \]; then\n[^]*?\bexit 1\n/);
+
     // Pin each guard arm with its own exit 1 — the run block carries several
     // `exit 1`s, so a bare toContain('exit 1') would stay green if one arm
     // were softened to a warning. Each if-arm's body is bounded at its FIRST
