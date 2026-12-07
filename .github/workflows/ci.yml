@@ -7,6 +7,10 @@ on:
 
 jobs:
   check-build-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        pool: [forks, fastforks]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,7 +43,15 @@ jobs:
       # `vp pack` first (#987-era CI red). `vp run build` is uncached (vite.config.ts), so
       # this always rebuilds — no stale-dist replay.
       - run: vp run build
-      - run: vp run test
+      - name: unit tests (${{ matrix.pool }})
+        run: |
+          NODE26=$(vp env exec --node 26.14.0 node -p process.execPath)
+          if [ "${{ matrix.pool }}" = fastforks ]; then export FASTFORKS=1; fi
+          start=$(date +%s)
+          "$NODE26" node_modules/vite-plus/bin/vp test run
+          rc=$?
+          echo "::notice::pool=${{ matrix.pool }} duration=$(( $(date +%s) - start ))s"
+          exit $rc
       # The gate harnesses are shell, so `vp run test` (vitest) never sees them.
       # They went unrun by anything until go-to-k/cdk-real-drift#1797.
       - run: vp run test:hooks

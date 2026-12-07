@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite-plus';
+import { fastForks } from 'vitest-pool-fastforks';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -50,7 +51,7 @@ export default defineConfig({
     // Arm Node's diagnostic report on the forks workers so a fatal/uncaught
     // crash writes report.*.json (dumped by .github/workflows/ci.yml on
     // failure). No overhead on a clean run. Mirrors cdk-local.
-    pool: 'forks',
+    pool: process.env.FASTFORKS ? fastForks({ fallback: 'error' }) : 'forks',
     poolOptions: {
       forks: {
         execArgv: ['--report-on-fatalerror', '--report-uncaught-exception'],

@@ -3,3 +3,5 @@
 # multi-package workspace, so there is deliberately no "packages" list here.
 overrides:
   '@smithy/types': 4.15.0
+minimumReleaseAgeExclude:
+  - 'vitest-pool-fastforks@0.1.6'
