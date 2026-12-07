@@ -91,6 +91,9 @@ describe('release-please v0 fence', () => {
     // npm auth is OIDC trusted publishing; without id-token: write the publish
     // silently falls back to needing a token secret.
     expect(publish.permissions?.['id-token']).toBe('write');
+    // The main-only environment the npm trusted publisher names; without it
+    // a pushed branch could edit this file and publish.
+    expect(publish.environment).toBe('npm-publish');
 
     // Pin each guard arm with its own exit 1 — the run block carries several
     // `exit 1`s, so a bare toContain('exit 1') would stay green if one arm
