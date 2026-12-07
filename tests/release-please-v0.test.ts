@@ -42,10 +42,15 @@ import { describe, expect, it } from 'vite-plus/test';
 
 const url = (rel: string): string => fileURLToPath(new URL(rel, import.meta.url));
 
-type WorkflowStep = { run?: string; name?: string; uses?: string };
+type WorkflowStep = { run?: string; name?: string; uses?: string; with?: Record<string, unknown> };
 
 function publishJob(): {
-  publish: { if?: string; permissions?: Record<string, string>; steps: WorkflowStep[] };
+  publish: {
+    if?: string;
+    environment?: string;
+    permissions?: Record<string, string>;
+    steps: WorkflowStep[];
+  };
   guard: WorkflowStep;
 } {
   const workflow = parseYaml(readFileSync(url('../.github/workflows/release.yml'), 'utf8'));
@@ -91,6 +96,20 @@ describe('release-please v0 fence', () => {
     // npm auth is OIDC trusted publishing; without id-token: write the publish
     // silently falls back to needing a token secret.
     expect(publish.permissions?.['id-token']).toBe('write');
+    // The main-only environment the npm trusted publisher names; without it
+    // a pushed branch could edit this file and publish.
+    expect(publish.environment).toBe('npm-publish');
+
+    // Build release-please's computed commit, not whatever the tag points at
+    // (a tag pushed ahead of the release would be adopted), and refuse a tag
+    // that disagrees with it.
+    const publishSteps = publish.steps;
+    expect(publishSteps.find((s) => s.uses?.startsWith('actions/checkout@'))?.with?.ref).toBe(
+      '${{ needs.release-please.outputs.sha }}'
+    );
+    const tagGuard = publishSteps.find((s) => s.run?.includes('"$tagged" != "$SHA"'));
+    expect(tagGuard, 'tag-commit guard step missing from the publish job').toBeDefined();
+    expect(tagGuard!.run!).toMatch(/if \[ "\$tagged" != "\$SHA" \]; then\n[^]*?\bexit 1\n/);
 
     // Pin each guard arm with its own exit 1 — the run block carries several
     // `exit 1`s, so a bare toContain('exit 1') would stay green if one arm
