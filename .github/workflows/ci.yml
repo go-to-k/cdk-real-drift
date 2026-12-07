@@ -13,7 +13,7 @@ jobs:
 
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
         with:
-          node-version: '24'
+          node-version: '26'
           cache: true
           run-install: false
 
@@ -76,13 +76,13 @@ jobs:
         # spelling verbatim (an unquoted 22.10 would parse as the float 22.1).
         # `tests/node-floor-sync-1905.test.ts` pins this row to the engines
         # range.
-        node-version: ['22.12', '24']
+        node-version: ['22.12', '24', '26']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
         with:
-          node-version: '24'
+          node-version: '26'
           cache: true
           run-install: false
 
@@ -166,14 +166,14 @@ jobs:
           git fetch --no-tags --quiet origin \
             "+refs/pull/${PR_NUMBER}/head:refs/remotes/pr/${PR_NUMBER}/head"
 
-      # Node 24 strips type annotations, so `node scripts/*.ts` runs directly.
+      # Node 26 strips type annotations, so `node scripts/*.ts` runs directly.
       # `run-install: false` and `cache: false`: both checkers import node
       # builtins only, deliberately, so this check cannot be blocked by a
       # lockfile problem. A runner whose node cannot strip types fails LOUDLY
       # ("Unknown file extension .ts"), never silently.
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
         with:
-          node-version: '24'
+          node-version: '26'
           cache: false
           run-install: false
 

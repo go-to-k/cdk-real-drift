@@ -9,6 +9,14 @@ const pkg = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf8'))
   version: string;
 };
 const sourceOnlyIgnorePatterns = ['**/*', '!src', '!src/**'];
+// The test pool loads a native addon, so it is imported only when Vitest runs
+// this config (`VITEST` is set before the config loads). `vp pack`, which the
+// npm release job runs with publish credentials, never loads it.
+const testPool = process.env.VITEST
+  ? (await import('vitest-pool-fastforks')).fastForks({
+      fallback: process.env.GITHUB_ACTIONS ? 'error' : 'forks',
+    })
+  : undefined;
 
 // `vp run check` sends `vp check`'s output to a redirect FILE instead of letting it
 // write straight to the run-task pipe, and prints it only when the check FAILS.
@@ -47,14 +55,22 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
-    // Arm Node's diagnostic report on the forks workers so a fatal/uncaught
-    // crash writes report.*.json (dumped by .github/workflows/ci.yml on
-    // failure). No overhead on a clean run. Mirrors cdk-local.
+    // vitest-pool-fastforks: each test file gets a fresh Node.js environment
+    // inside a REUSED child process instead of a new process, isolated as
+    // `forks` isolates it, so per-file startup no longer dominates. It needs
+    // Node ^26.11 (`.node-version`); on an older Node it warns and runs
+    // `forks`, so a contributor on Node 24 still gets a correct, slower run.
+    // GitHub Actions refuses instead: a silent fallback there would lose the
+    // speed-up with every check still green. Mirrors go-to-k/cdkd#7809.
+    pool: testPool,
+    // Arm Node's diagnostic report on the pool's child processes so a
+    // fatal/uncaught crash writes report.*.json (dumped by
+    // .github/workflows/ci.yml on failure). No overhead on a clean run.
+    // fastforks passes `execArgv` to its child processes as `forks` does.
     //
     // Top-level, not under `poolOptions.forks`: Vitest 4 removed
     // `test.poolOptions` and ignores the block, so the flags never reached a
     // worker while they lived there.
-    pool: 'forks',
     execArgv: ['--report-on-fatalerror', '--report-uncaught-exception'],
     coverage: {
       provider: 'v8',

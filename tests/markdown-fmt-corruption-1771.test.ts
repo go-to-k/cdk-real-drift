@@ -256,7 +256,13 @@ describe('vp fmt markdown corruption (#1771)', () => {
         // Twice: the corruption is ONE-SHOT (pass 2 leaves mangled text alone),
         // so a single no-op pass could in principle be the quiet second pass.
         for (let pass = 0; pass < 2; pass++) {
-          execSync(`vp fmt ${JSON.stringify(file)}`, { cwd: ROOT, stdio: 'pipe' });
+          // Drop the inherited VITEST: the child `vp fmt` loads vite.config.ts,
+          // which builds the test pool (a native addon) only under Vitest.
+          execSync(`vp fmt ${JSON.stringify(file)}`, {
+            cwd: ROOT,
+            stdio: 'pipe',
+            env: { ...process.env, VITEST: undefined },
+          });
           expect(readFileSync(file, 'utf8')).toBe(repro);
         }
       } finally {
