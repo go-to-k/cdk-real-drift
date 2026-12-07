@@ -101,7 +101,7 @@ describe('release-please v0 fence', () => {
     const publishSteps: Array<{ uses?: string; run?: string; with?: Record<string, unknown> }> =
       publish.steps;
     expect(publishSteps.find((s) => s.uses?.startsWith('actions/checkout@'))?.with?.ref).toBe(
-      '${{ needs.release-please.outputs.sha }}',
+      '${{ needs.release-please.outputs.sha }}'
     );
     const tagGuard = publishSteps.find((s) => s.run?.includes('"$tagged" != "$SHA"'));
     expect(tagGuard, 'tag-commit guard step missing from the publish job').toBeDefined();
