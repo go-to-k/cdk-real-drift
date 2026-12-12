@@ -113,11 +113,16 @@ fi
 owner_key="$(printf '%s' "$owner_raw" | sed 's#[^A-Za-z0-9._-]#_#g')"
 owner_file="${pending_dir}/${owner_key}"
 
-sid="${CLAUDE_CODE_SESSION_ID:-}"
-# Under Codex (its payload carries a `turn_id`) the session is the payload's
-# `session_id`, which is the `$CODEX_THREAD_ID` the skills read; a
-# CLAUDE_CODE_SESSION_ID there was inherited from a parent Claude Code process.
-if printf '%s' "$input" | jq -e '.turn_id | type == "string"' >/dev/null 2>&1; then sid=""; fi
+# ONE rule, shared with the skills' `${CODEX_THREAD_ID:-$CLAUDE_CODE_SESSION_ID}`
+# so a hook and the skill run in the same environment agree on the owner even
+# when one client was started from the other's shell. Under Codex (its payload
+# carries a `turn_id`) the payload's `session_id` IS this thread's
+# `$CODEX_THREAD_ID`; elsewhere the environment decides, then the payload.
+if printf '%s' "$input" | jq -e '.turn_id | type == "string"' >/dev/null 2>&1; then
+  sid=""
+else
+  sid="${CODEX_THREAD_ID:-${CLAUDE_CODE_SESSION_ID:-}}"
+fi
 [ -z "$sid" ] && sid=$(printf '%s' "$input" | jq -r '.session_id // ""' 2>/dev/null || echo "")
 sid_key="$(printf '%s' "$sid" | sed 's#[^A-Za-z0-9._-]#_#g')"
 autoarm_file="${pending_dir}/autoarm-${sid_key:-shared}"
@@ -152,8 +157,11 @@ pending=$(cat "${sources[@]}" 2>/dev/null | grep -cvE '^[[:space:]]*$' || echo 0
   echo "Required action — delete every tracked stack, verify zero orphans, then release:"
   echo "  /sweep-resources          # discovers + deletes cdkrd test resources, then clears"
   echo "  # or manually, per owner shown above (verify + clear as separate commands):"
-  echo "  .agents/skills/hunt-bugs/bughunt-track.sh verify --region <region>"
-  echo "  .agents/skills/hunt-bugs/bughunt-track.sh clear"
+  for f in "${sources[@]}"; do
+    if [ "$f" = "$legacy" ]; then o=""; else o="CDKRD_BUGHUNT_OWNER=$(basename "$f") "; fi
+    echo "  ${o}.agents/skills/hunt-bugs/bughunt-track.sh verify --region <region>"
+    echo "  ${o}.agents/skills/hunt-bugs/bughunt-track.sh clear"
+  done
   echo
   echo "Do NOT delete the pending files by hand to bypass this — the whole point is"
   echo "that bug-hunt resources cannot be forgotten. Clear only after the"

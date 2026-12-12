@@ -181,7 +181,7 @@ gate_exit_sess() {
   local tmp="$1" cmd="$2" sess="$3" payload code
   payload="{\"tool_input\":{\"command\":$(printf '%s' "$cmd" | jq -Rs .)},\"cwd\":\"$tmp\",\"session_id\":\"$sess\"}"
   set +e
-  printf '%s' "$payload" | CLAUDE_CODE_SESSION_ID="$sess" bash "$HOOK" >/dev/null 2>&1
+  printf '%s' "$payload" | CODEX_THREAD_ID="" CLAUDE_CODE_SESSION_ID="$sess" bash "$HOOK" >/dev/null 2>&1
   code=$?
   set -e
   printf '%s' "$code"
@@ -201,7 +201,7 @@ codex_exit() {
   local payload code
   payload=$(jq -nc --arg c "$2" --arg d "$1" --arg s "$3" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d,session_id:$s,turn_id:"t1"}')
   set +e
-  printf '%s' "$payload" | CLAUDE_CODE_SESSION_ID="$4" bash "$HOOK" >/dev/null 2>&1
+  printf '%s' "$payload" | CODEX_THREAD_ID="${5:-}" CLAUDE_CODE_SESSION_ID="$4" bash "$HOOK" >/dev/null 2>&1
   code=$?
   set -e
   printf '%s' "$code"
@@ -214,6 +214,15 @@ printf 'CdkRealDriftIntegHunt\n' > "$T/.markgate-bughunt-pending.d/session-sessX
 check "own session-<id> owner blocks commit"         "$(gate_exit_sess "$T" "git commit -m x" "sessX")" 2
 check "codex: own session-<id> owner blocks commit"  "$(codex_exit "$T" "git commit -m x" "sessX" "")" 2
 check "peer's session-<id> owner does NOT block"     "$(gate_exit_sess "$T" "git commit -m x" "sessY")" 0
+# Claude Code started from a Codex shell keys the inherited CODEX_THREAD_ID, as the skills do.
+nested=$(jq -nc --arg d "$T" '{tool_input:{command:"git commit -m x"},cwd:$d,session_id:"own"}')
+set +e
+msg=$(printf '%s' "$nested" | CODEX_THREAD_ID="sessX" CLAUDE_CODE_SESSION_ID="own" bash "$HOOK" 2>&1 >/dev/null); code=$?
+set -e
+check "claude under codex: inherited thread's session owner blocks" "$code" 2
+# The release commands name the owner that blocked, so they clear that file.
+case "$msg" in *"CDKRD_BUGHUNT_OWNER=session-sessX .agents/skills/hunt-bugs/bughunt-track.sh clear"*) c=0 ;; *) c=1 ;; esac
+check "block message names the blocking owner in its clear command" "$c" 0
 rm -rf "$T"
 
 # Legacy flat file still a GLOBAL block (back-compat with a session armed pre-port).

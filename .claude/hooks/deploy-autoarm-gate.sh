@@ -44,11 +44,16 @@ printf '%s' "$unquoted" | grep -qE "$deploy_re" || exit 0
 # Resolve the deploying SESSION's autoarm owner key. Prefer $CLAUDE_CODE_SESSION_ID
 # (env, what the /sweep-resources skill and bughunt-clean-gate also read), fall back to
 # the hook payload's session_id, then to the shared "autoarm-shared" token (fail safe).
-sid="${CLAUDE_CODE_SESSION_ID:-}"
-# Under Codex (its payload carries a `turn_id`) the session is the payload's
-# `session_id`, which is the `$CODEX_THREAD_ID` the skills read; a
-# CLAUDE_CODE_SESSION_ID there was inherited from a parent Claude Code process.
-if printf '%s' "$input" | jq -e '.turn_id | type == "string"' >/dev/null 2>&1; then sid=""; fi
+# ONE rule, shared with the skills' `${CODEX_THREAD_ID:-$CLAUDE_CODE_SESSION_ID}`
+# so a hook and the skill run in the same environment agree on the owner even
+# when one client was started from the other's shell. Under Codex (its payload
+# carries a `turn_id`) the payload's `session_id` IS this thread's
+# `$CODEX_THREAD_ID`; elsewhere the environment decides, then the payload.
+if printf '%s' "$input" | jq -e '.turn_id | type == "string"' >/dev/null 2>&1; then
+  sid=""
+else
+  sid="${CODEX_THREAD_ID:-${CLAUDE_CODE_SESSION_ID:-}}"
+fi
 [ -z "$sid" ] && sid=$(printf '%s' "$input" | jq -r '.session_id // ""' 2>/dev/null || echo "")
 sid_key="$(printf '%s' "$sid" | sed 's#[^A-Za-z0-9._-]#_#g')"
 AUTOARM_OWNER="autoarm-${sid_key:-shared}"

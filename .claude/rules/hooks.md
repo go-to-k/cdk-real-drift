@@ -89,11 +89,9 @@ it bites a SECOND time.
   parsed stack name: a misparse tracks the WRONG name, which `verify` finds
   "gone" and passes while the real stack leaks. `bughunt-track verify` always
   runs the tag-based account-wide sweep, so the token only holds the gate until
-  that proof passes. The owner key is PER SESSION (`autoarm-<session>`, from
-  `$CLAUDE_CODE_SESSION_ID`, else the payload's `session_id` (Codex: the
-  thread id, `$CODEX_THREAD_ID` in a shell), else the shared `autoarm-shared`
-  token = fail-safe global block), so your deploy blocks your own commit and
-  not a peer's.
+  that proof passes. The owner key is PER SESSION (`autoarm-<session>`: a
+  Codex payload's `session_id`, else `${CODEX_THREAD_ID:-$CLAUDE_CODE_SESSION_ID}`
+  as in the skills, else the payload's, else fail-safe `autoarm-shared`).
 
 **No hook reads `.markgate.yml` any more.** It was `branch-gate.sh`'s repo
 opt-in signal — the one thing that kept it from firing in an unrelated
