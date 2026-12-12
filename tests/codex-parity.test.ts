@@ -3,6 +3,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from '
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vite-plus/test';
+import { codexAgentDrift, renderCodexAgent } from '../scripts/gen-codex-agents.ts';
 
 /**
  * A Claude Code session and a Codex session in this repo get the same
@@ -11,6 +12,7 @@ import { describe, expect, it } from 'vite-plus/test';
  *
  *   instructions  AGENTS.md (Codex reads it; Claude Code through CLAUDE.md's import)
  *   skills        .agents/skills/ (Codex), .claude/skills -> ../.agents/skills (Claude Code)
+ *   reviewers     .claude/agents/*.md, generated into .codex/agents/*.toml
  *   hooks         .claude/settings.json and .codex/hooks.json run the same scripts
  */
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -65,6 +67,34 @@ describe('Claude Code / Codex parity', () => {
       expect(front, `${s}: name must equal the directory`).toMatch(new RegExp(`^name: ${s}$`, 'm'));
       expect(front, `${s}: no description`).toMatch(/^description: \S/m);
     }
+  });
+
+  it('every .claude/agents reviewer has an up-to-date .codex/agents TOML', () => {
+    // AGENTS.md and the skills dispatch these four by name.
+    const names = readdirSync(path.join(ROOT, '.claude', 'agents')).sort();
+    for (const n of ['code', 'security', 'spec', 'test']) {
+      expect(names).toContain(`pr-${n}-reviewer.md`);
+    }
+    expect(codexAgentDrift(), 'run `vp run gen:codex-agents`').toEqual([]);
+  });
+
+  it('the generator reads the frontmatter as YAML, as Claude Code does', () => {
+    const md = (desc: string, body = 'body'): string =>
+      `---\nname: x\ndescription: ${desc}\n---\n${body}\n`;
+    const desc = (d: string): string =>
+      /^description = (.*)$/m.exec(renderCodexAgent(md(d)).toml)![1]!;
+    expect(desc('plain text')).toBe('"plain text"');
+    expect(desc('"quoted"')).toBe('"quoted"');
+    expect(desc('Review changes\n  for safety')).toBe('"Review changes for safety"');
+    expect(desc('text # comment')).toBe('"text"');
+    // A `core.autocrlf=true` checkout renders the same TOML.
+    expect(renderCodexAgent(md('a\n  b').replace(/\n/g, '\r\n')).toml).toBe(
+      renderCodexAgent(md('a\n  b')).toml
+    );
+    for (const bad of ['', '>', '[a, b]', 'a: b: c']) {
+      expect(() => renderCodexAgent(md(bad)), bad).toThrow();
+    }
+    expect(() => renderCodexAgent(md('ok', `a ${"'".repeat(3)} b`))).toThrow();
   });
 
   it('every Claude Code hook is registered for Codex, or listed as Claude-only', () => {

@@ -180,6 +180,12 @@ export default defineConfig({
       // saw them, and CI had no step. cache:false: their subjects are hook
       // scripts and settings.json, which the task hash does not cover.
       'test:hooks': { command: 'bash scripts/run-hook-tests.sh', cache: false },
+      // `.codex/agents/*.toml` from the canonical `.claude/agents/*.md`; drift fails
+      // tests/codex-parity.test.ts.
+      'gen:codex-agents': {
+        command: 'node --experimental-strip-types scripts/gen-codex-agents.ts',
+        cache: false,
+      },
       // cache:false — the run-task cache can REPLAY a stale pass even though the
       // current tree has a real type error, masking it. This bit us live: PR #438
       // introduced a duplicate object-literal key (tsgo TS1117) that `vp run
