@@ -23,6 +23,8 @@ This file is a thin orchestrator; the procedure lives in per-stage files under
 stage entry is MANDATORY** — each carries hard rules without which the summary below
 is not executable.
 
+**Under Codex**: a subagent is `spawn_agent`.
+
 **Delegate the read-heavy stages to subagents to keep this session's context for the
 live work:**
 
@@ -56,8 +58,8 @@ worktrees.
   PR-create / PR-merge while the sentinel is non-empty; release only via
   `bughunt-track.sh verify` → `clear` (separate, un-piped commands, same cwd), after
   `delstack` deletion + `SWEEP CLEAN`. Never delete the sentinel by hand. Set
-  `CDKRD_BUGHUNT_OWNER="session-$CLAUDE_CODE_SESSION_ID"` so a `clear` can never drop
-  a peer's pending stacks.
+  `CDKRD_BUGHUNT_OWNER="session-${CODEX_THREAD_ID:-$CLAUDE_CODE_SESSION_ID}"`
+  so a `clear` can never drop a peer's pending stacks.
 - **`delstack`, not `cdk destroy` / `delete-stack`** — plain deletion orphans blocking
   members; then sweep stack-EXTERNAL orphans (log groups, IAM roles, RETAIN resources,
   Secrets in recovery, KMS pending deletion).

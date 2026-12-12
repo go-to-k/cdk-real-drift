@@ -67,7 +67,7 @@ run "git commit mentions"     "git commit -m 'add cloudformation deploy notes'" 
 # $CLAUDE_CODE_SESSION_ID (else the payload session_id, else "autoarm-shared").
 # owner_check <name> <session-env> <payload-session> <expect-owner>
 owner_check() {
-  local name="$1" senv="$2" spayload="$3" expect="$4"
+  local name="$1" senv="$2" spayload="$3" expect="$4" extra="${5:-}"
   local tmp stub armlog payload
   tmp=$(mktemp -d); armlog="$tmp/armed"; stub="$tmp/stub.sh"
   cat > "$stub" <<EOF
@@ -75,9 +75,9 @@ owner_check() {
 echo "OWNER=\${CDKRD_BUGHUNT_OWNER}" >> "$armlog"
 EOF
   chmod +x "$stub"
-  payload="{\"tool_input\":{\"command\":$(printf '%s' "aws cloudformation deploy --stack-name Foo" | jq -Rs .)},\"cwd\":\"$tmp\",\"session_id\":\"$spayload\"}"
+  payload="{\"tool_input\":{\"command\":$(printf '%s' "aws cloudformation deploy --stack-name Foo" | jq -Rs .)},\"cwd\":\"$tmp\",\"session_id\":\"$spayload\"$extra}"
   set +e
-  printf '%s' "$payload" | CLAUDE_CODE_SESSION_ID="$senv" CDKRD_AUTOARM_TRACK="$stub" bash "$HOOK" >/dev/null 2>&1
+  printf '%s' "$payload" | CODEX_THREAD_ID="${6:-}" CLAUDE_CODE_SESSION_ID="$senv" CDKRD_AUTOARM_TRACK="$stub" bash "$HOOK" >/dev/null 2>&1
   set -e
   if grep -qx "OWNER=$expect" "$armlog" 2>/dev/null; then
     PASS=$((PASS + 1)); echo "ok   - $name (owner=$expect)"
@@ -91,6 +91,11 @@ owner_check "session id from env sanitized"      "sess/ABC 123" ""         "auto
 owner_check "session id from payload fallback"   ""             "pay-xyz"  "autoarm-pay-xyz"
 owner_check "env wins over payload"              "envid"        "payid"    "autoarm-envid"
 owner_check "no session id -> shared fallback"   ""             ""         "autoarm-shared"
+# Codex (payload has turn_id): the payload session wins over an inherited Claude env.
+owner_check "codex: payload wins over inherited env" "parent" "thread-1" "autoarm-thread-1" ',"turn_id":"t1","tool_name":"Bash"'
+owner_check "codex: payload session without env"     ""       "thread-1" "autoarm-thread-1" ',"turn_id":"t1","tool_name":"Bash"'
+# Claude Code started from a Codex shell: the inherited CODEX_THREAD_ID wins, as in the skills.
+owner_check "claude under codex: CODEX_THREAD_ID wins" "own"    "own"      "autoarm-parent"   "" "parent"
 
 # --- #1423: arming failures must be OBSERVABLE, never silent -----------------------
 # A deploy-shaped command whose tracker cannot be armed used to no-op in total silence
@@ -157,14 +162,14 @@ default_resolve_check() {
   local payload
   payload="{\"tool_input\":{\"command\":$(printf '%s' "aws cloudformation deploy --stack-name Foo" | jq -Rs .)},\"session_id\":\"$scratch_sid\"}"
   set +e
-  printf '%s' "$payload" | CLAUDE_CODE_SESSION_ID="" bash "$HOOK" >/dev/null 2>"$stderrf"
+  printf '%s' "$payload" | CODEX_THREAD_ID="" CLAUDE_CODE_SESSION_ID="" bash "$HOOK" >/dev/null 2>"$stderrf"
   exit_code=$?
   set -e
   # Resolve the sibling tracker AND the shared pending dir the hook armed the sentinel in, the
   # same way bughunt-track.sh does (dirname of the git common dir), so we can clean up AND assert
   # the cleanup actually worked.
   local root common_dir pending_dir owner_file
-  root="$(git rev-parse --show-toplevel 2>/dev/null)/.claude/skills/hunt-bugs/bughunt-track.sh"
+  root="$(git rev-parse --show-toplevel 2>/dev/null)/.agents/skills/hunt-bugs/bughunt-track.sh"
   common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
   pending_dir="$(dirname "$common_dir")/.markgate-bughunt-pending.d"
   owner_file="$pending_dir/autoarm-$scratch_sid"

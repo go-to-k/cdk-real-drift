@@ -10,6 +10,10 @@ Take OPEN issues (usually filed by `/hunt-bugs`) and drive as many as the run
 can carry to merged fixes. What this skill adds over "fix issue #N" is
 **collision-free PARALLELISM**.
 
+**Under Codex**: a subagent lane is `spawn_agent`, `SendMessage` is
+`followup_task`, `AskUserQuestion` is `request_user_input` where offered (else
+numbered options ending the turn).
+
 The golden rule: **decide the set FIRST, claim it on the issues, THEN edit.** The
 issue comment is the lock — it is what stops two agents fixing the same thing and
 colliding on the same file. The run ends with the retro, not the last merge.

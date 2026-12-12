@@ -54,7 +54,7 @@ enforced structurally:
   `verify | tail && clear` once chained a clear onto a FAILED verify (the pipeline's
   exit was tail's), and the owner key is cwd-derived, so a cwd that drifted back to
   the main checkout arms/clears the WRONG owner.
-- **Owner scoping — set `CDKRD_BUGHUNT_OWNER="session-$CLAUDE_CODE_SESSION_ID"`.**
+- **Owner scoping — set `CDKRD_BUGHUNT_OWNER="session-${CODEX_THREAD_ID:-$CLAUDE_CODE_SESSION_ID}"`.**
   UNSET, the tracker derives the owner from the main-tree root (`--git-common-dir`),
   so two sessions running `add` from the main checkout share ONE owner file
   (go-to-k/cdk-real-drift#1409) — and a `clear`, which empties the WHOLE file, drops a
@@ -62,7 +62,7 @@ enforced structurally:
   remain. A per-session owner gives each session its own `.d/session-<id>` file.
   **If you DID share the default owner: NEVER `clear` it while it lists another
   session's stacks.** Release only your own token
-  (`CDKRD_BUGHUNT_OWNER="autoarm-$CLAUDE_CODE_SESSION_ID" … clear`, or
+  (`CDKRD_BUGHUNT_OWNER="autoarm-${CODEX_THREAD_ID:-$CLAUDE_CODE_SESSION_ID}" … clear`, or
   `CDKRD_BUGHUNT_FORCE_CLEAR=1` if the only remaining orphan is provably a peer's) and
   merge from a worktree cwd.
 

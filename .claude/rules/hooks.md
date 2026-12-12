@@ -59,16 +59,14 @@ it bites a SECOND time.
   tree produces a commit that silently rolls another lane's merged PR back.
   Fires only when origin/main is already an ancestor of HEAD, and every git
   failure falls through to `exit 0` — it never blocks what it cannot prove.
-  NOT to be confused with warning that a branch is BEHIND main; this is the
-  opposite condition.
 
-- **`worktree-guard.sh`** — PreToolUse (`Edit|Write|NotebookEdit`). Blocks a
-  file-tool write to the MAIN checkout's `src/**` or `tests/**` while a
+- **`worktree-guard.sh`** — PreToolUse (`Edit|Write|NotebookEdit`; Codex:
+  every path of an `apply_patch`). Blocks a file-tool write to the MAIN checkout's `src/**` or `tests/**` while a
   `.worktrees/` worktree exists. A `Write` there overwrites whatever uncommitted
   content another session left in the shared tree and nothing in git holds a
   copy; a `cp`-recovery out of a contaminated main then pulls another session's
   freshly-merged work into an unrelated branch. Fail-OPEN on any ambiguity: no
-  path, a relative path, no git context, or only the main worktree existing.
+  path, no git context, or only the main worktree existing.
 
 ## The maintainer's AWS account
 
@@ -79,8 +77,8 @@ it bites a SECOND time.
   (`--git-common-dir`) so a tracker armed in one worktree and a gate run from
   another agree on one location. **Per-owner**: the block is decided against the
   COMMITTING owner alone (`$CDKRD_BUGHUNT_OWNER`, else the committing worktree's
-  sanitized toplevel), because bug-hunt stacks are uniquely named and a peer's
-  live hunt creates no contention. The legacy flat
+  toplevel; plus this session's `session-<id>` and `autoarm-<id>`); a peer's
+  hunt never blocks it. The legacy flat
   `.markgate-bughunt-pending` file stays a GLOBAL block.
 
 - **`deploy-autoarm-gate.sh`** — NON-BLOCKING; always exits 0. Arms the
@@ -91,10 +89,10 @@ it bites a SECOND time.
   parsed stack name: a misparse tracks the WRONG name, which `verify` finds
   "gone" and passes while the real stack leaks. `bughunt-track verify` always
   runs the tag-based account-wide sweep, so the token only holds the gate until
-  that proof passes. The owner key is PER SESSION (`autoarm-<session>`, from
-  `$CLAUDE_CODE_SESSION_ID`, else the payload's `session_id`, else the shared
-  `autoarm-shared` token = fail-safe global block), so your deploy blocks your
-  own commit and not a peer's.
+  that proof passes. The owner key is PER SESSION (`autoarm-<session>`: a
+  Codex payload's `session_id`, else `${CODEX_THREAD_ID:-$CLAUDE_CODE_SESSION_ID}`
+  as in the skills, else the payload's, else fail-safe `autoarm-shared`). Claude
+  Code started from a Codex shell shares the parent's key and its release.
 
 **No hook reads `.markgate.yml` any more.** It was `branch-gate.sh`'s repo
 opt-in signal — the one thing that kept it from firing in an unrelated
@@ -103,6 +101,11 @@ NEW hook that needs a repo opt-in has to re-establish one rather than assume the
 file is still consulted.
 
 # Authoring a hook
+
+**Codex runs the same scripts** via `.codex/hooks.json`, from the main checkout
+(whose `hooks.json` it reads): no `if:` (each script matches its own command), edits arrive as one `apply_patch` (read by
+`_edit-paths.sh`), no `"ask"`. Claude-only: the `CLAUDE_CODE_THRIFTY_SONIC` pin.
+Fenced by `tests/codex-parity.test.ts`.
 
 **An `if:` carries exactly ONE pattern.** `Bash(A) or Bash(B)` is not a
 supported expression and matches NOTHING, which made every gate inert without an
@@ -118,10 +121,9 @@ command (`Bash(*git commit*)`) cannot see `git -C <path> commit`. Fenced by
 decides which tool the session uses** (go-to-k/cdk-real-drift#1893).
 `worktree-guard.sh` is the only file-tool-matched hook here; under Claude Code's
 bash-first experiment the session is told to write through `cat` / `sed -i` /
-heredocs instead and the guard never fires, with no error line anywhere. An
+heredocs instead and the guard never fires. An
 EXPLICITLY SET `CLAUDE_CODE_THRIFTY_SONIC` short-circuits the server-side cohort
-assignment, so `.claude/settings.json` pins it to `"0"` for every clone; a
-maintainer's `~/.claude/settings.json` would fix one machine.
+assignment, so `.claude/settings.json` pins it to `"0"` for every clone.
 `.claude/settings.local.json` still outranks the committed file and is
 gitignored — what the pin removes is the SILENT version where a cohort decides
 and nobody chose. Fenced by `tests/bash-first-optout-1893.test.ts`.
@@ -139,9 +141,8 @@ arrives unexpanded and resolution must refuse rather than guess. These shapes
 must NOT be refused: an absolute `-C` or `cd` mooting an earlier unreadable one,
 a `cd` AFTER the verb, and a leading literal `~`.
 
-Hooks must be bash 3.2 compatible. No harness pins the interpreter any more —
-`branch-gate.test.sh` carried the one-symlink PATH shim that did, and it went
-with its hook. `scripts/run-hook-tests.sh` exports nothing, so run it a second
+Hooks must be bash 3.2 compatible. No harness pins the interpreter;
+`scripts/run-hook-tests.sh` exports nothing, so run it a second
 time under `/bin/bash` to get the 3.2 tally, and treat that second run as the
 contract rather than assuming a harness enforces it. Every hook has a `.test.sh` beside
 it and every harness resolves its subject from its OWN script path — run a

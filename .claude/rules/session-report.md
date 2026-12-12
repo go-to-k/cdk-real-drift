@@ -149,8 +149,8 @@ finish here and is decided first; (b) is what the test gates.
 
 - **`next`** — ONLY one of: (a) external input (a quota, an upstream fix,
   credentials or a host a fresh session may lack, a file held by another lane's
-  OPEN PR, a maintainer decision already asked through `AskUserQuestion` and
-  unanswered — a routine call is yours to make); or (b) the work is COLD AND
+  OPEN PR, a maintainer decision already asked through `AskUserQuestion`
+  (Codex: `request_user_input`) and unanswered — a routine call is yours to make); or (b) the work is COLD AND
   HEAVY — nothing the fix touches or must read was read this session, no `now`
   criterion fires, AND doing it here is clearly WORSE than fresh, not merely as
   costly: the reason names the modules to load and says why loading them beside

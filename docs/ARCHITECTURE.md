@@ -1470,7 +1470,7 @@ Things worth a reviewer's challenge before Phase 4:
    output). Worth a YAML-template pass.
 7. **Governance / repo hygiene (in place)**: CI (`.github/workflows/ci.yml` =
    `vp run check` + test + build; `release.yml` release-please batched releases; `pr-title-check.yml`),
-   `.claude/skills/{check,check-docs,verify-pr}` as RECOMMENDED procedure that
+   `.agents/skills/{check,check-docs,verify-pr}` as RECOMMENDED procedure that
    nothing enforces, and a `.claude/hooks/` suite cut back to the gates that
    clear the blocking criterion in AGENTS.md's Tooling Policy AND are not
    already refused by the `main` ruleset — `stale-base-gate` (a push whose

@@ -83,7 +83,7 @@ run "armed + echo mentioning gh pr merge" 1 "echo 'remember to gh pr merge soon'
 # then the tracker and the cwd-resolving gate agree on the temp repo root. The tracker
 # under test defaults to this worktree's copy, overridable via BUGHUNT_TRACKER_OVERRIDE.
 # ---------------------------------------------------------------------------
-TRACKER="${BUGHUNT_TRACKER_OVERRIDE:-$(cd "$(dirname "$0")/../skills/hunt-bugs" && pwd)/bughunt-track.sh}"
+TRACKER="${BUGHUNT_TRACKER_OVERRIDE:-$(cd "$(dirname "$0")/../../.agents/skills/hunt-bugs" && pwd)/bughunt-track.sh}"
 
 # gate_exit <tmp> <cmd> -> echoes the hook's exit code
 gate_exit() {
@@ -127,8 +127,8 @@ spof_setup() {
     git add -A
     git commit -q -m init
   )
-  mkdir -p "$tmp/.claude/skills/hunt-bugs"
-  cp "$TRACKER" "$tmp/.claude/skills/hunt-bugs/bughunt-track.sh"
+  mkdir -p "$tmp/.agents/skills/hunt-bugs"
+  cp "$TRACKER" "$tmp/.agents/skills/hunt-bugs/bughunt-track.sh"
   printf '%s' "$tmp"
 }
 
@@ -140,7 +140,7 @@ rm -rf "$T"
 
 # The COMMITTING owner (self) armed → block all three gated commands.
 T=$(spof_setup)
-TR="$T/.claude/skills/hunt-bugs/bughunt-track.sh"
+TR="$T/.agents/skills/hunt-bugs/bughunt-track.sh"
 bash "$TR" add CdkRealDriftIntegSelf >/dev/null   # no $CDKRD_BUGHUNT_OWNER → owner = repo toplevel
 check "self owner armed blocks git commit"   "$(gate_exit "$T" "git commit -m x")"        2
 check "self owner armed blocks gh pr create" "$(gate_exit "$T" "gh pr create --fill")"    2
@@ -150,7 +150,7 @@ rm -rf "$T"
 # PER-OWNER ISOLATION (the whole point): only an UNRELATED peer owner is armed →
 # the self commit PASSES. A peer session's live hunt no longer blocks us.
 T=$(spof_setup)
-TR="$T/.claude/skills/hunt-bugs/bughunt-track.sh"
+TR="$T/.agents/skills/hunt-bugs/bughunt-track.sh"
 CDKRD_BUGHUNT_OWNER=ownerB bash "$TR" add CdkRealDriftIntegB >/dev/null
 check "peer owner armed does NOT block self commit" "$(gate_exit "$T" "git commit -m x")" 0
 assert_file "peer owner file present (not touched)" -s "$T/.markgate-bughunt-pending.d/ownerB"
@@ -160,7 +160,7 @@ rm -rf "$T"
 # self commit passes EVEN THOUGH the peer is still pending (per-owner release), and
 # the peer's file survived self's clear (the SPOF this design closes).
 T=$(spof_setup)
-TR="$T/.claude/skills/hunt-bugs/bughunt-track.sh"
+TR="$T/.agents/skills/hunt-bugs/bughunt-track.sh"
 bash "$TR" add CdkRealDriftIntegSelf >/dev/null
 CDKRD_BUGHUNT_OWNER=ownerB bash "$TR" add CdkRealDriftIntegB >/dev/null
 check "self armed (peer too) blocks self commit" "$(gate_exit "$T" "git commit -m x")" 2
@@ -181,7 +181,7 @@ gate_exit_sess() {
   local tmp="$1" cmd="$2" sess="$3" payload code
   payload="{\"tool_input\":{\"command\":$(printf '%s' "$cmd" | jq -Rs .)},\"cwd\":\"$tmp\",\"session_id\":\"$sess\"}"
   set +e
-  printf '%s' "$payload" | CLAUDE_CODE_SESSION_ID="$sess" bash "$HOOK" >/dev/null 2>&1
+  printf '%s' "$payload" | CODEX_THREAD_ID="" CLAUDE_CODE_SESSION_ID="$sess" bash "$HOOK" >/dev/null 2>&1
   code=$?
   set -e
   printf '%s' "$code"
@@ -195,6 +195,34 @@ check "own session's autoarm token blocks commit"   "$(gate_exit_sess "$T" "git 
 check "peer session's autoarm token does NOT block" "$(gate_exit_sess "$T" "git commit -m x" "sessY")" 0
 check "no session id + autoarm-<sess> present -> pass (only autoarm-shared is global-ish)" \
   "$(gate_exit "$T" "git commit -m x")" 0
+# Codex: the payload session_id (its thread id) decides, even with a CLAUDE_CODE_SESSION_ID
+# inherited from a parent Claude Code process.
+codex_exit() {
+  local payload code
+  payload=$(jq -nc --arg c "$2" --arg d "$1" --arg s "$3" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d,session_id:$s,turn_id:"t1"}')
+  set +e
+  printf '%s' "$payload" | CODEX_THREAD_ID="${5:-}" CLAUDE_CODE_SESSION_ID="$4" bash "$HOOK" >/dev/null 2>&1
+  code=$?
+  set -e
+  printf '%s' "$code"
+}
+check "codex: own thread's token blocks despite other env" "$(codex_exit "$T" "git commit -m x" "sessX" "parent")" 2
+check "codex: inherited env's token does not block"       "$(codex_exit "$T" "git commit -m x" "sessY" "sessX")" 0
+rm -f "$T/.markgate-bughunt-pending.d/autoarm-sessX"
+# The explicit per-session hunt owner (`session-<id>`) blocks that session only.
+printf 'CdkRealDriftIntegHunt\n' > "$T/.markgate-bughunt-pending.d/session-sessX"
+check "own session-<id> owner blocks commit"         "$(gate_exit_sess "$T" "git commit -m x" "sessX")" 2
+check "codex: own session-<id> owner blocks commit"  "$(codex_exit "$T" "git commit -m x" "sessX" "")" 2
+check "peer's session-<id> owner does NOT block"     "$(gate_exit_sess "$T" "git commit -m x" "sessY")" 0
+# Claude Code started from a Codex shell keys the inherited CODEX_THREAD_ID, as the skills do.
+nested=$(jq -nc --arg d "$T" '{tool_input:{command:"git commit -m x"},cwd:$d,session_id:"own"}')
+set +e
+msg=$(printf '%s' "$nested" | CODEX_THREAD_ID="sessX" CLAUDE_CODE_SESSION_ID="own" bash "$HOOK" 2>&1 >/dev/null); code=$?
+set -e
+check "claude under codex: inherited thread's session owner blocks" "$code" 2
+# The release commands name the owner that blocked, so they clear that file.
+case "$msg" in *"CDKRD_BUGHUNT_OWNER=session-sessX .agents/skills/hunt-bugs/bughunt-track.sh clear"*) c=0 ;; *) c=1 ;; esac
+check "block message names the blocking owner in its clear command" "$c" 0
 rm -rf "$T"
 
 # Legacy flat file still a GLOBAL block (back-compat with a session armed pre-port).

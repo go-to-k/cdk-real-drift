@@ -44,7 +44,16 @@ printf '%s' "$unquoted" | grep -qE "$deploy_re" || exit 0
 # Resolve the deploying SESSION's autoarm owner key. Prefer $CLAUDE_CODE_SESSION_ID
 # (env, what the /sweep-resources skill and bughunt-clean-gate also read), fall back to
 # the hook payload's session_id, then to the shared "autoarm-shared" token (fail safe).
-sid="${CLAUDE_CODE_SESSION_ID:-}"
+# ONE rule, shared with the skills' `${CODEX_THREAD_ID:-$CLAUDE_CODE_SESSION_ID}`
+# so a hook and the skill run in the same environment agree on the owner even
+# when one client was started from the other's shell. Under Codex (its payload
+# carries a `turn_id`) the payload's `session_id` IS this thread's
+# `$CODEX_THREAD_ID`; elsewhere the environment decides, then the payload.
+if printf '%s' "$input" | jq -e '.turn_id | type == "string"' >/dev/null 2>&1; then
+  sid=""
+else
+  sid="${CODEX_THREAD_ID:-${CLAUDE_CODE_SESSION_ID:-}}"
+fi
 [ -z "$sid" ] && sid=$(printf '%s' "$input" | jq -r '.session_id // ""' 2>/dev/null || echo "")
 sid_key="$(printf '%s' "$sid" | sed 's#[^A-Za-z0-9._-]#_#g')"
 AUTOARM_OWNER="autoarm-${sid_key:-shared}"
@@ -53,7 +62,7 @@ AUTOARM_OWNER="autoarm-${sid_key:-shared}"
 # the per-session owner. Never let an arming failure block the deploy.
 #
 # ROBUST resolution (#1423): the earlier version resolved TRACK purely from
-# ${BASH_SOURCE[0]}/../skills/... and then SILENTLY no-op'd when that path was not
+# ${BASH_SOURCE[0]}/../skills/... (now .agents/skills) and then SILENTLY no-op'd when that path was not
 # executable — so a deploy ran UNARMED with zero signal (the exact #1423 symptom:
 # a real `aws cloudformation deploy` left no autoarm token and printed nothing). Two
 # swallowed-failure surfaces caused it: (A) [ -x "$TRACK" ] false → whole arm block
@@ -70,8 +79,8 @@ HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || true)"
 TRACK="${CDKRD_AUTOARM_TRACK:-}"
 if [ -z "$TRACK" ]; then
   for cand in \
-    "${HOOK_DIR}/../skills/hunt-bugs/bughunt-track.sh" \
-    "$(git rev-parse --show-toplevel 2>/dev/null)/.claude/skills/hunt-bugs/bughunt-track.sh"; do
+    "${HOOK_DIR}/../../.agents/skills/hunt-bugs/bughunt-track.sh" \
+    "$(git rev-parse --show-toplevel 2>/dev/null)/.agents/skills/hunt-bugs/bughunt-track.sh"; do
     if [ -n "$cand" ] && [ -x "$cand" ]; then
       TRACK="$cand"
       break
@@ -105,7 +114,7 @@ else
   {
     echo "[deploy-autoarm] WARNING: a deploy-shaped command was detected but the bughunt"
     echo "tracker could not be found or is not executable (looked for CDKRD_AUTOARM_TRACK"
-    echo "or .claude/skills/hunt-bugs/bughunt-track.sh; HOOK_DIR='${HOOK_DIR}'). The"
+    echo "or .agents/skills/hunt-bugs/bughunt-track.sh; HOOK_DIR='${HOOK_DIR}'). The"
     echo "bughunt-clean gate is NOT armed for this deploy — remember to clean up and"
     echo "run /sweep-resources manually after it."
   } >&2

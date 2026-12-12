@@ -9,7 +9,8 @@ run them yourself FROM THAT LANE'S WORKTREE, since the bughunt-clean gate keys
 the COMMITTING worktree's owner. Live-AWS runs must stay inside the granted turn
 for a second reason: the deploy-autoarm sentinel is per-SESSION, so one lane's
 deploy blocks EVERY lane's commit / PR create / merge until `/sweep-resources`
-clears it. Never two lanes' live tests or merges concurrently; everything after
+clears it (under Codex each lane is its own thread, so only that lane's). Never
+two lanes' live tests or merges concurrently; everything after
 the merge stays with the parent.
 
 **A `SendMessage` that answers "queued" has NOT been delivered — read the reply
