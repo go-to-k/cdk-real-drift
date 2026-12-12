@@ -1478,7 +1478,9 @@ Things worth a reviewer's challenge before Phase 4:
    the server cannot see), `worktree-guard`, and the bug-hunt cleanup pair
    (`bughunt-clean-gate` + `deploy-autoarm-gate`) — plus
    `AGENTS.md`, `CONTRIBUTING.md`, `docs/tooling-backlog.md` and a small
-   `.claude/rules/`. Still deliberately absent: `.claude/agents`.
+   `.claude/rules/`, and the four `pr-*-reviewer` definitions in
+   `.claude/agents/` that the reviewer dispatch names (generated into
+   `.codex/agents/` for Codex).
 8. **Ignore-rule management (R32)**: ignore rules live in `.cdkrd/ignore.yaml` and
    can be hand-edited or appended by the `cdkrd ignore` verb (comment-preserving,
    append-only). _Open question: add a `cdkrd ignore --list` view to inspect the
