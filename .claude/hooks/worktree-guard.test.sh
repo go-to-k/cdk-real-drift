@@ -104,6 +104,9 @@ run_patch "codex: .worktrees/.. escape blocks"         "$R1" \
   "*** Begin Patch${NL}*** Add File: .worktrees/../src/e.ts${NL}+x${NL}*** End Patch" 2
 run_patch "codex: indented header blocks"              "$R1" \
   "*** Begin Patch${NL}  *** Add File: src/i.ts${NL}+x${NL}*** End Patch" 2
+run_patch "codex: .worktrees dir inside main src blocks" "$R1" \
+  "*** Begin Patch${NL}*** Add File: src/.worktrees/b.ts${NL}+x${NL}*** End Patch" 2
+run "claude: .worktrees dir inside main src blocks" "$R1" file_path "$R1/src/.worktrees/b.ts" 2
 run_patch "codex: main docs passes"                    "$R1" \
   "*** Begin Patch${NL}*** Add File: docs/d.md${NL}+x${NL}*** End Patch" 0
 run_patch "codex: Bash printing a patch passes"        "$R1" "$P_UPD" 0 Bash

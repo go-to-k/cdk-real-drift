@@ -121,10 +121,15 @@ if printf '%s' "$input" | jq -e '.turn_id | type == "string"' >/dev/null 2>&1; t
 [ -z "$sid" ] && sid=$(printf '%s' "$input" | jq -r '.session_id // ""' 2>/dev/null || echo "")
 sid_key="$(printf '%s' "$sid" | sed 's#[^A-Za-z0-9._-]#_#g')"
 autoarm_file="${pending_dir}/autoarm-${sid_key:-shared}"
+# The explicit per-session hunt owner the skills `add` under (`session-<id>`):
+# without it a hunt whose deploy never tripped deploy-autoarm commits freely.
+session_file=""
+[ -n "$sid_key" ] && session_file="${pending_dir}/session-${sid_key}"
 
 sources=()
 [ -s "$owner_file" ] && sources+=("$owner_file")
 [ -s "$autoarm_file" ] && sources+=("$autoarm_file")
+[ -n "$session_file" ] && [ -s "$session_file" ] && sources+=("$session_file")
 [ -s "$legacy" ] && sources+=("$legacy")
 
 # None of this owner/session's files (nor the legacy flat file) have content → pass.
@@ -138,6 +143,7 @@ pending=$(cat "${sources[@]}" 2>/dev/null | grep -cvE '^[[:space:]]*$' || echo 0
   echo "un-deleted bug-hunt stack(s)/deploy(s) tracked under:"
   [ -s "$owner_file" ] && echo "  ${owner_file} (worktree owner)"
   [ -s "$autoarm_file" ] && echo "  ${autoarm_file} (this session's deploy-autoarm token)"
+  [ -n "$session_file" ] && [ -s "$session_file" ] && echo "  ${session_file} (this session's hunt owner)"
   [ -s "$legacy" ] && echo "  ${legacy} (legacy global sentinel)"
   echo
   echo "Pending stacks:"

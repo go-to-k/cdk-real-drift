@@ -17,10 +17,10 @@
 #
 # bash 3.2 compatible. Ported from go-to-k/cdkd .claude/hooks/lib/edit-paths.sh.
 
-# Codex's patch parser is LENIENT: it trims marker lines and unwraps a
-# `<<'EOF' ... EOF` heredoc, so an indented or wrapped header still edits that
-# file. So the patch is recognised by a `*** Begin Patch` line anywhere, CRs are
-# dropped, and a header may be indented -- EXCEPT inside an `*** Update File:`
+# Codex's patch parser is LENIENT: it trims marker lines (any Unicode
+# whitespace) and unwraps a `<<'EOF' ... EOF` heredoc, so an indented or
+# wrapped header still edits that file. So the patch is recognised by a
+# `*** Begin Patch` line anywhere, and a header may be indented -- EXCEPT inside an `*** Update File:`
 # section, where a line opening with a space is hunk CONTEXT: a Markdown file
 # quoting a patch must not name the paths it quotes (a false path would claim
 # another worktree, or lint a tree nobody edited). Add File content lines open
@@ -67,25 +67,31 @@ hook_edit_paths() {
     printf '%s' "$json" | jq -r '
       .tool_input.file_path // .tool_input.notebook_path // .tool_response.filePath // empty
     ' 2>/dev/null
+    # Header extraction runs in jq, not awk: Codex trims with Rust's
+    # `str::trim` (every Unicode White_Space character), and jq's `\s` matches
+    # the same set (NBSP, \f, \v, U+2003, U+3000, ...) where awk's byte-wise
+    # [[:space:]] does not.
     printf '%s' "$json" | jq -r '
+      def wstrim: sub("^\\s+"; "") | sub("\\s+$"; "");
       if (.tool_name // "") != "Bash"
         and ((.tool_input.command // "") | type) == "string"
-        and ((.tool_input.command // "") | test("(^|\\n)[ \\t]*\\*\\*\\* Begin Patch[ \\t\\r]*(\\n|$)"))
-      then .tool_input.command else empty end
-    ' 2>/dev/null |
-      tr -d '\r' |
-      awk '
-        {
-          line = $0; t = line
-          sub(/^[[:space:]]+/, "", t); sub(/[[:space:]]+$/, "", t)
-          if (in_update && line ~ /^[ \t]/) next
-          if (t ~ /^\*\*\* (Add File|Update File|Delete File|Move to):/) {
-            p = t; sub(/^\*\*\* [A-Za-z ]+:[[:space:]]*/, "", p)
-            if (p != "") print p
-            if (t ~ /^\*\*\* Update File:/) in_update = 1
-            else if (t !~ /^\*\*\* Move to:/) in_update = 0
-          } else if (t ~ /^\*\*\* (Begin|End) Patch$/) in_update = 0
-        }'
+      then
+        (.tool_input.command | split("\n")) as $lines
+        | if any($lines[]; wstrim == "*** Begin Patch") then
+            reduce $lines[] as $l ({u: false, o: []};
+              ($l | wstrim) as $t
+              | if .u and ($l | test("^\\s")) then .
+                elif ($t | test("^\\*\\*\\* (Add File|Update File|Delete File|Move to):")) then
+                  .o += [$t | sub("^\\*\\*\\* [A-Za-z ]+:\\s*"; "") | select(. != "")]
+                  | .u = (if ($t | test("^\\*\\*\\* Update File:")) then true
+                          elif ($t | test("^\\*\\*\\* Move to:")) then .u
+                          else false end)
+                elif ($t | test("^\\*\\*\\* (Begin|End) Patch$")) then .u = false
+                else . end)
+            | .o[]
+          else empty end
+      else empty end
+    ' 2>/dev/null
   } | while IFS= read -r p; do
     [ -n "$p" ] || continue
     case "$p" in /*) ;; *) p="${cwd%/}/$p" ;; esac

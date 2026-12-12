@@ -80,8 +80,8 @@ deploy, `/hunt-bugs` per-stack owners. Release only after §1–3 are clean:
 ```bash
 TRACK=.agents/skills/hunt-bugs/bughunt-track.sh
 # deploy-autoarm token for THIS session; the key is $CLAUDE_CODE_SESSION_ID
-# (Codex: $CODEX_THREAD_ID),
-# the SAME value the hook armed under:
+# (Codex: $CODEX_THREAD_ID), the SAME value the hook armed under. A client
+# started from the other's shell inherits both: use the owner the hook printed.
 AUTOARM="autoarm-$(printf '%s' "${CODEX_THREAD_ID:-${CLAUDE_CODE_SESSION_ID:-shared}}" | sed 's#[^A-Za-z0-9._-]#_#g')"
 CDKRD_BUGHUNT_OWNER="$AUTOARM" "$TRACK" verify --region "$REGION"
 CDKRD_BUGHUNT_OWNER="$AUTOARM" "$TRACK" clear

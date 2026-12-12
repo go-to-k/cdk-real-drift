@@ -77,8 +77,8 @@ it bites a SECOND time.
   (`--git-common-dir`) so a tracker armed in one worktree and a gate run from
   another agree on one location. **Per-owner**: the block is decided against the
   COMMITTING owner alone (`$CDKRD_BUGHUNT_OWNER`, else the committing worktree's
-  sanitized toplevel), because bug-hunt stacks are uniquely named and a peer's
-  live hunt creates no contention. The legacy flat
+  toplevel; plus this session's `session-<id>` and `autoarm-<id>`); a peer's
+  hunt never blocks it. The legacy flat
   `.markgate-bughunt-pending` file stays a GLOBAL block.
 
 - **`deploy-autoarm-gate.sh`** — NON-BLOCKING; always exits 0. Arms the
@@ -103,8 +103,8 @@ file is still consulted.
 
 # Authoring a hook
 
-**Codex runs the same scripts** via `.codex/hooks.json`: no `if:` (each script
-matches its own command), edits arrive as one `apply_patch` (read by
+**Codex runs the same scripts** via `.codex/hooks.json`, from the main checkout
+(whose `hooks.json` it reads): no `if:` (each script matches its own command), edits arrive as one `apply_patch` (read by
 `_edit-paths.sh`), no `"ask"`. Claude-only: the `CLAUDE_CODE_THRIFTY_SONIC` pin.
 Fenced by `tests/codex-parity.test.ts`.
 

@@ -103,15 +103,43 @@ describe('Claude Code / Codex parity', () => {
     }
   });
 
-  it('every Codex hook resolves the script from the session tree, not CLAUDE_PROJECT_DIR', () => {
+  it('every Codex hook resolves the script from the main checkout, not CLAUDE_PROJECT_DIR', () => {
+    // Codex reads the MAIN checkout's .codex/hooks.json even from a linked
+    // worktree, so the scripts come from that same tree: a worktree cut before
+    // a gate change must not run the older script.
     const file = JSON.parse(read('.codex/hooks.json')) as HookFile;
     for (const entries of Object.values(file.hooks ?? {})) {
       for (const e of entries) {
         for (const h of e.hooks ?? []) {
           expect(h.command, 'Codex sets no CLAUDE_PROJECT_DIR').not.toContain('CLAUDE_PROJECT_DIR');
-          expect(h.command).toMatch(/^"\$\(git rev-parse --show-toplevel/);
+          expect(h.command).toMatch(
+            /^"\$\(dirname "\$\(git rev-parse --path-format=absolute --git-common-dir /
+          );
         }
       }
+    }
+  });
+
+  it('every Codex shell hook lets an unrelated command through (no `if:` narrows it there)', () => {
+    // Claude Code hands a gate only the commands its `if:` pattern selects;
+    // Codex hands it every shell call, so the script must filter by itself.
+    const shell = [...codex].filter(([, regs]) =>
+      regs.some((r) => r.split(/:(.*)/s)[1]!.split('|').includes('Bash'))
+    );
+    expect(shell.length).toBeGreaterThan(0);
+    for (const [script] of shell) {
+      const payload = JSON.stringify({
+        tool_name: 'Bash',
+        tool_input: { command: 'ls' },
+        cwd: ROOT,
+        session_id: 'codex-parity-noop',
+        turn_id: 't1',
+      });
+      const r = spawnSync('bash', [path.join(ROOT, '.claude', 'hooks', script)], {
+        input: payload,
+        encoding: 'utf8',
+      });
+      expect(r.status, `${script}: ${r.stderr}`).toBe(0);
     }
   });
 

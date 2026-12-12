@@ -43,6 +43,19 @@ want "codex: directory symlink followed" "$(patch_payload "*** Begin Patch${NL}*
 want "Bash printing a patch names no path" "$(patch_payload "*** Begin Patch${NL}*** Add File: i${NL}+x${NL}*** End Patch" Bash)" ""
 want "shell text without Begin Patch names no path" "$(patch_payload "echo '*** Add File: j'")" ""
 
+# Every character Rust's `str::trim` strips (Unicode White_Space), before the
+# Begin line and before a header, in the C and a UTF-8 locale: Codex applies
+# such a patch, so the path must be named.
+for cp in 0009 000B 000C 0020 0085 00A0 1680 2000 2003 200A 2028 2029 202F 205F 3000; do
+  for loc in C en_US.UTF-8; do
+    payload=$(jq -nc --arg d "$T/w" --arg cp "$cp" '
+      ("\"\\u" + $cp + "\"" | fromjson) as $w
+      | {tool_name: "apply_patch", cwd: $d,
+         tool_input: {command: ($w + "*** Begin Patch\n" + $w + "*** Add File: k\n+x\n*** End Patch")}}')
+    LC_ALL=$loc want "U+$cp trimmed ($loc)" "$payload" "$T/w/k"
+  done
+done 2>/dev/null
+
 rm -rf "$T"
 echo "----"
 echo "PASS=$pass FAIL=$fail"

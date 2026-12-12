@@ -44,15 +44,10 @@ canon() { (cd "$1" 2>/dev/null && pwd -P) || printf '%s' "$1"; }
 
 # judge <absolute, normalised path> -> prints a block reason, or nothing.
 judge() {
-  local path="$1" probe main_root wt_count canon_main canon_probe rest canon_path
+  local path="$1" probe main_root wt_count canon_main canon_probe rest canon_path top
   case "$path" in
     /*) ;;
     *) return 0 ;;
-  esac
-
-  # An edit INSIDE a worktree is the CORRECT place — always allow.
-  case "$path" in
-    */.worktrees/*) return 0 ;;
   esac
 
   # Resolve a git context from the nearest existing ancestor of the target (the
@@ -76,6 +71,12 @@ judge() {
   # defeat the prefix match. The target file may not exist yet, so canonicalize its
   # nearest existing ancestor (probe) and re-attach the remainder.
   canon_main=$(canon "$main_root")
+
+  # An edit INSIDE a worktree is the CORRECT place — always allow. Decided by
+  # the tree the target's nearest existing directory belongs to, not by a
+  # `.worktrees` substring: `<main>/src/.worktrees/x.ts` is the main checkout.
+  top=$(git -C "$probe" rev-parse --show-toplevel 2>/dev/null) || return 0
+  [ "$(canon "$top")" = "$canon_main" ] || return 0
   canon_probe=$(canon "$probe")
   rest="${path#"$probe"}" # the part of the path below the existing ancestor
   canon_path="${canon_probe}${rest}"

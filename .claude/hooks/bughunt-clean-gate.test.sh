@@ -208,6 +208,12 @@ codex_exit() {
 }
 check "codex: own thread's token blocks despite other env" "$(codex_exit "$T" "git commit -m x" "sessX" "parent")" 2
 check "codex: inherited env's token does not block"       "$(codex_exit "$T" "git commit -m x" "sessY" "sessX")" 0
+rm -f "$T/.markgate-bughunt-pending.d/autoarm-sessX"
+# The explicit per-session hunt owner (`session-<id>`) blocks that session only.
+printf 'CdkRealDriftIntegHunt\n' > "$T/.markgate-bughunt-pending.d/session-sessX"
+check "own session-<id> owner blocks commit"         "$(gate_exit_sess "$T" "git commit -m x" "sessX")" 2
+check "codex: own session-<id> owner blocks commit"  "$(codex_exit "$T" "git commit -m x" "sessX" "")" 2
+check "peer's session-<id> owner does NOT block"     "$(gate_exit_sess "$T" "git commit -m x" "sessY")" 0
 rm -rf "$T"
 
 # Legacy flat file still a GLOBAL block (back-compat with a session armed pre-port).
