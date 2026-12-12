@@ -91,7 +91,8 @@ it bites a SECOND time.
   runs the tag-based account-wide sweep, so the token only holds the gate until
   that proof passes. The owner key is PER SESSION (`autoarm-<session>`: a
   Codex payload's `session_id`, else `${CODEX_THREAD_ID:-$CLAUDE_CODE_SESSION_ID}`
-  as in the skills, else the payload's, else fail-safe `autoarm-shared`).
+  as in the skills, else the payload's, else fail-safe `autoarm-shared`). Claude
+  Code started from a Codex shell shares the parent's key and its release.
 
 **No hook reads `.markgate.yml` any more.** It was `branch-gate.sh`'s repo
 opt-in signal — the one thing that kept it from firing in an unrelated
