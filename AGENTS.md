@@ -1,8 +1,11 @@
 # AGENTS.md
 
-This file guides Claude Code (claude.ai/code) and human contributors working in
-this repository. Keep it concise — the full design lives in
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+This file guides Claude Code (through `CLAUDE.md`), Codex and human
+contributors. Keep it concise — the full design lives in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Skills live in `.agents/skills/`
+(`.claude/skills` links there); the `.claude/hooks/*.sh` gates are registered
+in both `.claude/settings.json` and `.codex/hooks.json`
+([tests/codex-parity.test.ts](tests/codex-parity.test.ts)).
 
 ## Project Overview
 
@@ -119,8 +122,7 @@ node dist/cli.js revert [<stack>...] [--all]   # write the desired value back to
   major is not 0. Known behavior: the release PR is GITHUB_TOKEN-created, so it
   triggers no pull_request workflows and carries no CI checks, so the ruleset's
   required checks never report and the PR sits at `mergeable_state=blocked`
-  (measured; the `pull_request` rule changes nothing for it — it IS a PR, needs
-  no approval, and squash is how it is merged anyway). Once the maintainer has
+  (measured). Once the maintainer has
   asked for a release, `gh pr close <n> && gh pr reopen <n>` under the
   maintainer's `gh` auth fires the pull_request workflows, and the PR merges when
   they are green (go-to-k/cdk-real-drift#1956). Changes reach real users, so weigh
@@ -132,8 +134,7 @@ node dist/cli.js revert [<stack>...] [--all]   # write the desired value back to
   (`CHANGELOG.md`, `package.json`'s version, `.release-please-manifest.json`)
   is therefore MISSING from that branch, with no conflict to warn you: GitHub
   calls the PR mergeable, and merging it takes the branch's stale copy and
-  REVERTS what landed (go-to-k/cdkd#2503: a release PR cut before a CHANGELOG
-  normalization would have undone 285 header conversions). The remedy is to close
+  REVERTS what landed (go-to-k/cdkd#2503). The remedy is to close
   the release PR, delete its branch, and re-run the Release workflow
   (`workflow_dispatch` exists for this) — release-please recomputes the same
   release from current `main`, idempotently. **Rule: after any PR that edits `CHANGELOG.md`, the version in
@@ -421,7 +422,7 @@ detail:
 
 ## Tooling Policy
 
-The agent-tooling layer (hooks, gates, `.claude/rules/**`, `.claude/skills/**`,
+The agent-tooling layer (hooks, gates, `.claude/rules/**`, `.agents/skills/**`,
 prose fences) once outgrew `cdkrd` itself and bred its own bugs; these rules keep
 it from growing back. An exception is
 stated in the PR body for the maintainer to decide.
@@ -451,7 +452,7 @@ stated in the PR body for the maintainer to decide.
    issue or PR number per decision. Budgets: `.claude/rules/**` ≤ 40 KB total
    and ≤ 12 KB per file, with a 20 KB allowance for at most two INDEX files
    (today `session-report.md` is the only one that uses it); the MARKDOWN under
-   `.claude/skills/**` ≤ 150 KB total (an executable such as
+   `.agents/skills/**` ≤ 150 KB total (an executable such as
    `hunt-bugs/bughunt-track.sh` is run, never loaded as instructions, so it
    costs no context and is outside the cap); `AGENTS.md` no larger than it is
    now. A change that pushes a file over its budget trims that file in the same

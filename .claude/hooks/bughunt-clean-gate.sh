@@ -114,6 +114,10 @@ owner_key="$(printf '%s' "$owner_raw" | sed 's#[^A-Za-z0-9._-]#_#g')"
 owner_file="${pending_dir}/${owner_key}"
 
 sid="${CLAUDE_CODE_SESSION_ID:-}"
+# Under Codex (its payload carries a `turn_id`) the session is the payload's
+# `session_id`, which is the `$CODEX_THREAD_ID` the skills read; a
+# CLAUDE_CODE_SESSION_ID there was inherited from a parent Claude Code process.
+if printf '%s' "$input" | jq -e '.turn_id | type == "string"' >/dev/null 2>&1; then sid=""; fi
 [ -z "$sid" ] && sid=$(printf '%s' "$input" | jq -r '.session_id // ""' 2>/dev/null || echo "")
 sid_key="$(printf '%s' "$sid" | sed 's#[^A-Za-z0-9._-]#_#g')"
 autoarm_file="${pending_dir}/autoarm-${sid_key:-shared}"
@@ -142,8 +146,8 @@ pending=$(cat "${sources[@]}" 2>/dev/null | grep -cvE '^[[:space:]]*$' || echo 0
   echo "Required action — delete every tracked stack, verify zero orphans, then release:"
   echo "  /sweep-resources          # discovers + deletes cdkrd test resources, then clears"
   echo "  # or manually, per owner shown above (verify + clear as separate commands):"
-  echo "  .claude/skills/hunt-bugs/bughunt-track.sh verify --region <region>"
-  echo "  .claude/skills/hunt-bugs/bughunt-track.sh clear"
+  echo "  .agents/skills/hunt-bugs/bughunt-track.sh verify --region <region>"
+  echo "  .agents/skills/hunt-bugs/bughunt-track.sh clear"
   echo
   echo "Do NOT delete the pending files by hand to bypass this — the whole point is"
   echo "that bug-hunt resources cannot be forgotten. Clear only after the"

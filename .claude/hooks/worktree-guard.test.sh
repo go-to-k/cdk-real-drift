@@ -68,9 +68,46 @@ run "worktree: edit main docs passes"          "$R1" file_path "$R1/docs/x.md"  
 run "worktree: edit main README passes"        "$R1" file_path "$R1/README.md"           0
 
 # --- defensive: ambiguous inputs fail OPEN ---
-run "worktree: relative path passes"           "$R1" file_path "src/foo.ts"              0
+run "worktree: relative path from main blocks" "$R1" file_path "src/foo.ts"              2
+run "worktree: relative path from wt passes"   "$R1/.worktrees/wt" file_path "src/foo.ts" 0
 run "worktree: empty path passes"              "$R1" file_path ""                        0
 run "non-git absolute path passes"             "$R1" file_path "/tmp/$$/elsewhere.ts"    0
+
+# --- Codex: ONE apply_patch call; every patched path is judged ---
+# run_patch <name> <cwd> <patch text> <expect_exit> [tool_name]
+run_patch() {
+  local name="$1" cwd="$2" patch="$3" expect="$4" tool="${5:-apply_patch}" payload code
+  payload=$(jq -nc --arg c "$patch" --arg d "$cwd" --arg t "$tool" \
+    '{tool_name:$t, tool_input:{command:$c}, cwd:$d, turn_id:"t1", model:"m"}')
+  set +e
+  printf '%s' "$payload" | bash "$HOOK" >/dev/null 2>&1
+  code=$?
+  set -e
+  if [ "$code" -eq "$expect" ]; then
+    PASS=$((PASS + 1)); echo "ok   - $name (exit $code)"
+  else
+    FAIL=$((FAIL + 1)); echo "FAIL - $name (got $code, expected $expect)"
+  fi
+}
+NL='
+'
+P_UPD="*** Begin Patch${NL}*** Update File: src/seed.ts${NL}@@${NL}+x${NL}*** End Patch"
+run_patch "codex: update main src (relative) blocks"   "$R1" "$P_UPD" 2
+run_patch "codex: same patch from the worktree passes" "$R1/.worktrees/wt" "$P_UPD" 0
+run_patch "codex: add main tests (absolute) blocks"    "$R1/.worktrees/wt" \
+  "*** Begin Patch${NL}*** Add File: $R1/tests/n.test.ts${NL}+x${NL}*** End Patch" 2
+run_patch "codex: second path in main blocks"          "$R1/.worktrees/wt" \
+  "*** Begin Patch${NL}*** Update File: src/seed.ts${NL}@@${NL}+x${NL}*** Delete File: $R1/src/seed.ts${NL}*** End Patch" 2
+run_patch "codex: move into main src blocks"           "$R1/.worktrees/wt" \
+  "*** Begin Patch${NL}*** Update File: src/seed.ts${NL}*** Move to: $R1/src/moved.ts${NL}@@${NL}+x${NL}*** End Patch" 2
+run_patch "codex: .worktrees/.. escape blocks"         "$R1" \
+  "*** Begin Patch${NL}*** Add File: .worktrees/../src/e.ts${NL}+x${NL}*** End Patch" 2
+run_patch "codex: indented header blocks"              "$R1" \
+  "*** Begin Patch${NL}  *** Add File: src/i.ts${NL}+x${NL}*** End Patch" 2
+run_patch "codex: main docs passes"                    "$R1" \
+  "*** Begin Patch${NL}*** Add File: docs/d.md${NL}+x${NL}*** End Patch" 0
+run_patch "codex: Bash printing a patch passes"        "$R1" "$P_UPD" 0 Bash
+run_patch "codex: no worktree passes"                  "$R0" "$P_UPD" 0
 
 rm -rf "$R0" "$R1"
 

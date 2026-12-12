@@ -1,0 +1,40 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)\"/.claude/hooks/bughunt-clean-gate.sh",
+            "timeout": 10,
+            "statusMessage": "Checking for un-deleted bug-hunt resources..."
+          },
+          {
+            "type": "command",
+            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)\"/.claude/hooks/stale-base-gate.sh",
+            "timeout": 10,
+            "statusMessage": "Checking branch does not stale-base-clobber main..."
+          },
+          {
+            "type": "command",
+            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)\"/.claude/hooks/deploy-autoarm-gate.sh",
+            "timeout": 10,
+            "statusMessage": "Auto-arming the cleanup gate on deploy..."
+          }
+        ]
+      },
+      {
+        "matcher": "apply_patch|Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)\"/.claude/hooks/worktree-guard.sh",
+            "timeout": 10,
+            "statusMessage": "Checking edit targets a worktree, not the main checkout..."
+          }
+        ]
+      }
+    ]
+  }
+}

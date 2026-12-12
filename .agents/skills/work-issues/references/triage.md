@@ -191,7 +191,7 @@ A verification bound to THIS run's live AWS state is almost always `now`:
 `.claude/hooks/bughunt-clean-gate.sh` refuses `git commit` / `gh pr create` /
 `gh pr merge` until each tracked stack is deleted, so the run cannot SHIP without
 destroying its own verifier — harvest the live read into `tests/corpus/` while the
-stack is up (`.claude/skills/hunt-bugs/references/harvest.md`) and it becomes a
+stack is up (`.agents/skills/hunt-bugs/references/harvest.md`) and it becomes a
 portable `vp test run corpus-replay`. One bound to the account, region or a clean
 window (`tests/integration/basic/verify.sh` deploys FIXED stack names into one
 account in `us-east-1`) is still nameable — say what to ACQUIRE.

@@ -83,8 +83,8 @@ tagged `cdkrd:ephemeral`), verifies `SWEEP CLEAN` and releases the gate. Confirm
 the stacks are gone.
 
 Scope any `bughunt-track add` to this session
-(`CDKRD_BUGHUNT_OWNER="session-$CLAUDE_CODE_SESSION_ID" … add <stacks>`): an
-unscoped add mixes your stacks into the shared main-root owner, whose file a
+(`CDKRD_BUGHUNT_OWNER="session-${CODEX_THREAD_ID:-$CLAUDE_CODE_SESSION_ID}"`
+`… add <stacks>`): an unscoped add mixes your stacks into the shared main-root owner, whose file a
 `clear` empties wholesale. If shared inadvertently, never `clear` while it lists
 a peer's stacks — release only your `autoarm-<session>` token and merge from a
 worktree cwd.

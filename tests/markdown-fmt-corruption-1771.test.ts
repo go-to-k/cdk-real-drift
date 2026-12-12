@@ -21,7 +21,7 @@ import { describe, expect, it } from 'vite-plus/test';
 // It is ONE-SHOT (passes 2 and 3 leave the mangled text alone), which is exactly
 // what makes it dangerous: the damage NEVER self-repairs, and it arrives from
 // `--fix` AFTER the author has read their own text. #1766 shipped a mangled
-// paragraph into `.claude/skills/work-issues/SKILL.md` this way, and commit
+// paragraph into `.agents/skills/work-issues/SKILL.md` this way, and commit
 // fe64665 (PR #405) shipped one into `docs/ARCHITECTURE.md` that survived
 // 1098 commits until #1771.
 //

@@ -59,14 +59,14 @@ owner file:
 
 ```bash
 # env does not persist across tool calls — re-prefix each command
-CDKRD_BUGHUNT_OWNER="session-${CLAUDE_CODE_SESSION_ID:-$$}" \
-  .claude/skills/hunt-bugs/bughunt-track.sh add CdkRealDriftIntegS3Rich CdkRealDriftIntegVpcCommon ...
+CDKRD_BUGHUNT_OWNER="session-${CODEX_THREAD_ID:-${CLAUDE_CODE_SESSION_ID:-$$}}" \
+  .agents/skills/hunt-bugs/bughunt-track.sh add CdkRealDriftIntegS3Rich CdkRealDriftIntegVpcCommon ...
 ```
 
 Run every later `bughunt-track.sh verify` / `clear` with the SAME
 `CDKRD_BUGHUNT_OWNER` prefix, so you clear only YOUR own pending set. (The
 `deploy-autoarm-gate` hook also arms a per-session `autoarm-<session>` token on any
-deploy as a backstop, keyed by the same `CLAUDE_CODE_SESSION_ID`; the explicit `add`
+deploy as a backstop, keyed by the same session id; the explicit `add`
 gives the clearer message and the per-stack list.)
 
 **Tag every fixture `cdkrd:ephemeral=1`** (`Tags.of(app).add('cdkrd:ephemeral','1')`

@@ -1,7 +1,7 @@
 # Tooling backlog
 
 This file holds findings about cdk-real-drift's **own tooling** — Claude Code
-hooks, markgate gates, `.claude/rules/**`, `.claude/skills/**`, CI fences and
+hooks, markgate gates, `.claude/rules/**`, `.agents/skills/**`, CI fences and
 the verification harness. None of them is a `cdkrd` defect: no user can hit any
 of these by running the CLI, so none belongs on the issue tracker, which is for
 `cdkrd` behaviour a user CAN hit.
@@ -57,7 +57,7 @@ hand at the time of removal, and none is rebuilt until it bites a second time.
 
 | Removed                                                                      | What it used to catch                                                                                                                                                                    |
 | ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/skill-file-payload.test.ts`                                           | per-file byte caps over `.claude/skills/**`, the per-skill corpus floor, and the "no stage file is stranded" pointer check                                                               |
+| `tests/skill-file-payload.test.ts`                                           | per-file byte caps over `.agents/skills/**`, the per-skill corpus floor, and the "no stage file is stranded" pointer check                                                               |
 | `tests/check-scope-checker-inputs-1837.test.ts`                              | that the `check` gate's include list covered every file the checkers read — moot with the gate gone, but it also floored the markdown scanner's population                               |
 | `tests/work-issues-launch-mode.test.ts`                                      | that `launch-mode.md`'s probe exists exactly once, that each stage file still names the mode it branches on, and that the probe answers MAIN-CHECKOUT / IN-PLACE correctly when executed |
 | the fully-qualified-issue-reference block of `tests/skill-doc-paths.test.ts` | that a skill doc writes `owner/repo#N` rather than a bare `#N`. It existed because a sentence could be mirrored into a sibling repo, which no longer happens                             |
@@ -131,7 +131,7 @@ One row per observed weakness; nothing is built until the same failure recurs.
 
 | Observed                                                                                                                                                    | What it cost, and what would show it again                                                                                                                                                                                                                                                                                                   |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A reviewer that asked for changes was not re-messaged on the fix delta (go-to-k/cdk-real-drift#1974: test reviewer; code + security reviewers did re-check) | The rule was already in `.claude/skills/work-issues/references/verify.md` ("re-check a fix round by MESSAGING the same reviewer") and was skipped for one of three reviewers, so the added tests merged unreviewed by the one who asked for them. Shows again when a PR's reviewer verdicts are listed against who re-checked the final sha. |
+| A reviewer that asked for changes was not re-messaged on the fix delta (go-to-k/cdk-real-drift#1974: test reviewer; code + security reviewers did re-check) | The rule was already in `.agents/skills/work-issues/references/verify.md` ("re-check a fix round by MESSAGING the same reviewer") and was skipped for one of three reviewers, so the added tests merged unreviewed by the one who asked for them. Shows again when a PR's reviewer verdicts are listed against who re-checked the final sha. |
 
 ## Open issues whose subject is the tooling
 

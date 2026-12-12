@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vite-plus/test';
 // Guard against a skill doc making a citation that does not resolve — a repo PATH
 // that is not there, or an issue reference that resolves to the WRONG repository.
 //
-// `.claude/skills/**` markdown — SKILL.md orchestrators and the per-stage
+// `.agents/skills/**` markdown — SKILL.md orchestrators and the per-stage
 // `references/*.md` files alike — is instruction prose an agent ACTS on, and nothing
 // lints it: a stale `src/…` path or a `tests/unit/**` that this repo never had
 // sends the next session to a directory that is not there, and the mistake is only
@@ -21,7 +21,7 @@ import { describe, expect, it } from 'vite-plus/test';
 // they resolve per invocation, not statically.
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SKILLS_DIR = path.join(ROOT, '.claude', 'skills');
+const SKILLS_DIR = path.join(ROOT, '.agents', 'skills');
 
 // A backticked token is a PATH citation when its first segment is a real
 // top-level entry of this repo. DERIVED, not listed: the hand-kept list said
@@ -46,12 +46,12 @@ function skillDocs(): string[] {
   const docs: string[] = [];
   for (const e of readdirSync(SKILLS_DIR, { withFileTypes: true })) {
     if (!e.isDirectory()) continue;
-    const skillMd = path.join('.claude', 'skills', e.name, 'SKILL.md');
+    const skillMd = path.join('.agents', 'skills', e.name, 'SKILL.md');
     if (existsSync(path.join(ROOT, skillMd))) docs.push(skillMd);
     const refsDir = path.join(SKILLS_DIR, e.name, 'references');
     if (existsSync(refsDir)) {
       for (const f of readdirSync(refsDir).sort()) {
-        if (f.endsWith('.md')) docs.push(path.join('.claude', 'skills', e.name, 'references', f));
+        if (f.endsWith('.md')) docs.push(path.join('.agents', 'skills', e.name, 'references', f));
       }
     }
   }
@@ -76,7 +76,7 @@ function citations(rel: string): string[] {
  * trailing `**` only requires its prefix directory, and a `*`-bearing segment
  * requires at least one entry matching it — in ANY position, not only the last
  * one. The first version handled a wildcard in the final segment only, so a
- * perfectly real `.claude/skills/*\/SKILL.md` citation was reported as stale
+ * perfectly real `.agents/skills/*\/SKILL.md` citation was reported as stale
  * (go-to-k/cdk-real-drift#1797).
  */
 function resolves(citation: string): boolean {
@@ -133,7 +133,7 @@ describe('skill docs cite real repo paths', () => {
   });
 });
 
-// `.claude/skills/work-issues/references/implement.md` §5 tells the next agent to run a hook
+// `.agents/skills/work-issues/references/implement.md` §5 tells the next agent to run a hook
 // harness FROM `.claude/hooks/` and never from a copy parked elsewhere. That rule is
 // only true while every harness resolves its subject from its OWN script path with no
 // env override — the day one grows a `HOOK=` escape hatch, §5 becomes stale prose
@@ -159,7 +159,7 @@ describe('hook harnesses resolve their subject from their own script path', () =
   it('finds the hooks to check (the extractor is not a no-op)', () => {
     // EXACT, not a floor with slack: one slot of give lets a hook and its
     // harness be deleted together without this case noticing.
-    expect(hooks.length).toBe(5);
+    expect(hooks.length).toBe(6);
     expect(hooks).toContain('bughunt-clean-gate.sh');
   });
 

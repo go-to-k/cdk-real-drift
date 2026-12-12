@@ -78,14 +78,15 @@ and re-run until `SWEEP CLEAN`; a type never hides under a false CLEAN.
 deploy, `/hunt-bugs` per-stack owners. Release only after §1–3 are clean:
 
 ```bash
-TRACK=.claude/skills/hunt-bugs/bughunt-track.sh
-# deploy-autoarm token for THIS session; the key is $CLAUDE_CODE_SESSION_ID,
+TRACK=.agents/skills/hunt-bugs/bughunt-track.sh
+# deploy-autoarm token for THIS session; the key is $CLAUDE_CODE_SESSION_ID
+# (Codex: $CODEX_THREAD_ID),
 # the SAME value the hook armed under:
-AUTOARM="autoarm-$(printf '%s' "${CLAUDE_CODE_SESSION_ID:-shared}" | sed 's#[^A-Za-z0-9._-]#_#g')"
+AUTOARM="autoarm-$(printf '%s' "${CODEX_THREAD_ID:-${CLAUDE_CODE_SESSION_ID:-shared}}" | sed 's#[^A-Za-z0-9._-]#_#g')"
 CDKRD_BUGHUNT_OWNER="$AUTOARM" "$TRACK" verify --region "$REGION"
 CDKRD_BUGHUNT_OWNER="$AUTOARM" "$TRACK" clear
 # this session's hunt owner (the one /hunt-bugs' `add` uses):
-SESSION_OWNER="session-${CLAUDE_CODE_SESSION_ID:-shared}"
+SESSION_OWNER="session-${CODEX_THREAD_ID:-${CLAUDE_CODE_SESSION_ID:-shared}}"
 CDKRD_BUGHUNT_OWNER="$SESSION_OWNER" "$TRACK" verify --region "$REGION"
 CDKRD_BUGHUNT_OWNER="$SESSION_OWNER" "$TRACK" clear
 # The DEFAULT (main-root) owner: inspect first and clear ONLY if it holds no
