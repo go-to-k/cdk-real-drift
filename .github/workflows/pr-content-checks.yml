@@ -16,13 +16,11 @@ name: PR content checks
 # The DIFF half stays in `ci.yml`: a content change always produces a
 # `synchronize`, and being inside `ci-ok` is what makes it required.
 #
-# ## This check is not required until the ruleset says so
+# ## Required in its own right
 #
 # `ci-ok` can only aggregate jobs in `ci.yml`, so this job reports as its own
-# check. `pr-title-check.yml`'s `check` is already a second required check
-# outside `ci-ok` in this repo; add `english-pr-body` beside it in the `main`
-# ruleset to make a non-English title or body block the merge rather than only
-# report.
+# check, and the `main` ruleset names it beside `ci-ok` and
+# `pr-title-check.yml`'s `check`: a non-English title or body blocks the merge.
 #
 # ## `pull_request`, not `pull_request_target`
 #
