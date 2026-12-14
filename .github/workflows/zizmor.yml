@@ -23,17 +23,17 @@ on:
     branches:
       - main
     paths:
-      - ".github/workflows/**"
-      - "**/action.yml"
-      - "**/action.yaml"
-      - "zizmor.yml"
-      - "zizmor.yaml"
-      - ".github/zizmor.yml"
-      - ".github/zizmor.yaml"
-      - ".github/dependabot.yml"
-      - ".github/dependabot.yaml"
-      - "**/.pre-commit-config.yaml"
-      - "**/.pre-commit-hooks.yaml"
+      - '.github/workflows/**'
+      - '**/action.yml'
+      - '**/action.yaml'
+      - 'zizmor.yml'
+      - 'zizmor.yaml'
+      - '.github/zizmor.yml'
+      - '.github/zizmor.yaml'
+      - '.github/dependabot.yml'
+      - '.github/dependabot.yaml'
+      - '**/.pre-commit-config.yaml'
+      - '**/.pre-commit-hooks.yaml'
 
 permissions: {}
 
