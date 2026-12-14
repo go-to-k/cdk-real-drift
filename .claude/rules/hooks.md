@@ -15,7 +15,7 @@ Over the default branch, with **zero bypass actors**:
 | Rule                     | What it refuses                                                                                                                                                              |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pull_request`           | Any change to `main` that did not arrive through a pull request. `required_approving_review_count: 0` (no review needed), `allowed_merge_methods: ["squash"]` (squash only). |
-| `required_status_checks` | A merge while `ci-ok`, `check` or `English-only (PR title / body)` is red, pending, or has never reported.                                                                   |
+| `required_status_checks` | A merge while `ci-ok`, `check`, `English-only (PR title / body)` or `zizmor` is red, pending, or has never reported.                                                         |
 | `non_fast_forward`       | A force-push to `main`.                                                                                                                                                      |
 | `deletion`               | Deleting `main`.                                                                                                                                                             |
 

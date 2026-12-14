@@ -109,8 +109,8 @@ jobs:
   # belongs.
   #
   # IN ci.yml, not in a workflow of its own, even though it installs nothing and
-  # runs in seconds: `ci-ok` is the SINGLE check the `main` ruleset requires and
-  # it can only aggregate jobs in THIS file. A separate workflow would be a
+  # runs in seconds: `ci-ok` is the only ci.yml check the `main` ruleset requires
+  # and it can only aggregate jobs in THIS file. A separate workflow would be a
   # check nobody is required to pass, and the DIFF is the surface that must not
   # be skippable.
   #
@@ -283,13 +283,15 @@ jobs:
   # first-time contributor's run needs maintainer approval, and a fork token is
   # read-only. Human review of a workflow diff remains the control.
   #
-  # Every PR check that gates a merge is reachable from `needs:` below: no
-  # workflow here carries a `paths:` filter. The two stage-1 `pull_request`
+  # Every PR check that gates a merge is reachable from `needs:` below or is
+  # required in its own right: no workflow here carries a `pull_request`
+  # `paths:` filter. The two stage-1 `pull_request`
   # workflows, `pr-inherit-issue-labels-record.yml` and
   # `release-pr-staleness-armed.yml`, only hand off to a `workflow_run` stage
   # (label metadata / a re-run of `release-pr-staleness.yml`) and say nothing
-  # about the PR's content, so they stay outside it. So `ci-ok` plus
-  # `pr-title-check.yml`'s `check` is the whole required set.
+  # about the PR's content, so they stay outside it. The whole required set is
+  # `ci-ok`, `pr-title-check.yml`'s `check`, `pr-content-checks.yml`'s
+  # `English-only (PR title / body)` and `zizmor.yml`'s `zizmor`.
   ci-ok:
     if: always()
     needs: [check-build-test, runtime-compat, english-only, release-pr-not-stale]

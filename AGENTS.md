@@ -289,7 +289,7 @@ detail:
   in full — a PR whose live behaviour was never exercised is not ready, whatever
   the unit suite says. **No hook and no marker enforces any of them any more.**
   The MECHANICAL merge conditions are the **`main` ruleset's** required checks
-  — `ci-ok`, `check`, `English-only (PR title / body)` — enforced SERVER-SIDE
+  — `ci-ok`, `check`, `English-only (PR title / body)`, `zizmor` — enforced SERVER-SIDE
   with zero bypass actors, plus a clean bug-hunt sentinel
   (`bughunt-clean-gate`). Everything else is your own discipline.
 - **Reviewer count**: **1 reviewer by default** (`pr-code-reviewer`); add

@@ -125,8 +125,8 @@ enumerated in [.claude/rules/hooks.md](.claude/rules/hooks.md).
 - `/verify-pr` — the PR readiness checklist. Its checklist applies in full: a PR
   whose live behaviour was never exercised is not ready, whatever the unit suite
   says. Nothing enforces it.
-- CI must be green before merging. The `main` ruleset requires `ci-ok`, `check`
-  and `English-only (PR title / body)` with zero bypass actors, so GitHub itself
+- CI must be green before merging. The `main` ruleset requires `ci-ok`, `check`,
+  `English-only (PR title / body)` and `zizmor` with zero bypass actors, so GitHub itself
   refuses the merge while any of them is red, pending, or has never reported at
   all. Nothing keeps the last wait FOR you, though: poll until the checks
   EXIST before you watch them.
