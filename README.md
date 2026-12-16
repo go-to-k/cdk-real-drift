@@ -756,7 +756,7 @@ The table of every drift kind and its section label is up in
   child resource once its parent's child inventory is recorded. A property AWS
   added to the resource type's CloudFormation schema after your `record` (so its
   value only became readable) is the exception: it is listed as potential drift
-  noted `new schema property since record` (`newSchemaProperty: true` in `--json`)
+  noted `new schema property, not yet recorded` (`newSchemaProperty: true` in `--json`)
   until you record it.
 - **`↳` origin hint**: when a finding's live value has a recognizable external
   source — e.g. the CloudWatch Application Signals / Lambda Insights

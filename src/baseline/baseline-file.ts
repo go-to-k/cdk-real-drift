@@ -143,8 +143,9 @@ export interface BaselineFile {
   // this run keeps its previous stamp. Additive & OPTIONAL: an old baseline without it, or
   // a type absent from it, keeps today's behavior.
   schemaProperties?: Record<string, string[]>;
-  // #2004: logicalId -> names in its type's `schemaProperties` stamp whose value on THIS
-  // resource was not captured when the stamp advanced (the user declined / ignored it, or the
+  // #2004: logicalId -> names (whole property) or value paths in its type's
+  // `schemaProperties` stamp whose value on THIS resource was not captured when the stamp
+  // advanced (the user declined / ignored it, or the
   // resource or that property went unread). The stamp is per TYPE, so this per-RESOURCE
   // exception keeps such a value "new schema property" inventory on that resource only,
   // while a correctly-read sibling of the same type is watched as usual. Cleared when a
@@ -868,6 +869,17 @@ function topLevelProperty(path: string): string {
   return pathSegments(path)[0] ?? path;
 }
 
+// #2004: `path` is strictly below `ancestor` in the finding-path grammar (`A.B`, `A[id]`).
+function isPathUnder(path: string, ancestor: string): boolean {
+  return path.startsWith(`${ancestor}.`) || path.startsWith(`${ancestor}[`);
+}
+
+// #2004: an OWN entry of a plain-object map keyed by a logicalId / resource type. A
+// logicalId such as `constructor` or `toString` must not read an inherited prototype member.
+function ownEntry<T>(map: Readonly<Record<string, T>> | undefined, key: string): T | undefined {
+  return map !== undefined && Object.hasOwn(map, key) ? map[key] : undefined;
+}
+
 /**
  * #2004: build the `schemaProperties` stamp (per TYPE) and its per-RESOURCE
  * `schemaPropertiesPending` exception for this record run.
@@ -880,16 +892,19 @@ function topLevelProperty(path: string): string {
  * stamp, so a transient failure never drops it.
  *
  * Pending: when a type's stamp gains a name, every resource of that type in the `complete`
- * set being written gets that name as pending UNLESS this run captured its value there:
- * a resource whose whole model went unread (skipped / deleted / a whole-resource readGap /
- * model read failed), whose readGap sits on that property, or whose live value there was
- * declined or ignored (not in `recorded`) keeps it pending. Without this, the untouched value
- * would read as confirmed "appeared since record" drift on the next check. It is per
- * RESOURCE so that one unread or declined resource never stops a correctly-read sibling of
- * the same type from being watched; a property-level readGap on ANOTHER property does not
- * count. Previously pending names re-run the same test, so a later record that captures the
- * value (or reads the resource with the property unset) clears them. Only complete resources
- * carry pending names: on any other one an entry-less value is unrecorded regardless.
+ * set being written records what this run did NOT capture there: the whole NAME when its
+ * value went unread (the whole resource skipped / deleted / whole-resource readGap / model
+ * read failed, or a readGap on that property), else exactly the PATHS of live values under it
+ * that were declined or ignored (not in `recorded`). Without this, the untouched value would
+ * read as confirmed "appeared since record" drift on the next check. It is per RESOURCE so one
+ * unread or declined resource never stops a correctly-read sibling of the same type from being
+ * watched, and per PATH so a recorded child of the property (compared against its entry) or a
+ * child that was unset at record time (a later appearance is drift) is watched as usual. A
+ * property-level readGap on ANOTHER property does not count. A previously pending entry is
+ * kept verbatim while its property is absent from the current schema (nothing could be read
+ * or decided), and otherwise re-tested against its own value only, so a later record that
+ * captures it (or reads it unset) clears it. Only complete resources carry pending entries:
+ * on any other one an entry-less value is unrecorded regardless.
  *
  * `opts.typeByLogical` is the template's logicalId -> type (prunes stamps of types and pending
  * entries of resources that left the template; omitted, nothing is pruned and a resource's
@@ -922,18 +937,19 @@ export function buildSchemaProperties(
     templateTypes === undefined || templateTypes.has(type);
   const stamp: Record<string, string[]> = {};
   for (const [type, names] of Object.entries(prev))
-    if (!current?.[type] && inTemplate(type)) stamp[type] = [...names];
+    if (!ownEntry(current, type) && inTemplate(type)) stamp[type] = [...names];
   for (const [type, names] of Object.entries(current ?? {}))
-    stamp[type] = [...new Set([...(prev[type] ?? []), ...names])].sort();
+    stamp[type] = [...new Set([...(ownEntry(prev, type) ?? []), ...names])].sort();
 
-  // logicalId -> top-level names whose value this run did not capture; '' = the whole
-  // resource went unread.
+  // Per logicalId: `gaps` = top-level names whose value was not READ ('' = the whole
+  // resource), `paths` = exact paths of live values not captured (declined / ignored).
   const recordedKeys = new Set(recorded.map(recordedKey));
-  const uncaptured = new Map<string, Set<string>>();
-  const miss = (logicalId: string, name: string): void => {
-    const set = uncaptured.get(logicalId) ?? new Set<string>();
-    set.add(name);
-    uncaptured.set(logicalId, set);
+  const gaps = new Map<string, Set<string>>();
+  const paths = new Map<string, Set<string>>();
+  const add = (m: Map<string, Set<string>>, logicalId: string, v: string): void => {
+    const set = m.get(logicalId) ?? new Set<string>();
+    set.add(v);
+    m.set(logicalId, set);
   };
   for (const f of findings) {
     if (
@@ -942,34 +958,53 @@ export function buildSchemaProperties(
       f.modelReadFailed === true ||
       (f.tier === 'readGap' && f.path === '')
     )
-      miss(f.logicalId, '');
+      add(gaps, f.logicalId, '');
     else if (f.tier === 'readGap' && !f.writeOnly && !f.compareOnly)
-      miss(f.logicalId, topLevelProperty(f.path));
+      add(gaps, f.logicalId, topLevelProperty(f.path));
     const undeclaredSide =
       f.tier === 'undeclared' || (f.tier === 'ignored' && f.ignoredFrom === 'undeclared');
-    if (undeclaredSide && !recordedKeys.has(recordedKey(f)))
-      miss(f.logicalId, topLevelProperty(f.path));
+    if (undeclaredSide && !recordedKeys.has(recordedKey(f))) add(paths, f.logicalId, f.path);
   }
   const pending: Record<string, string[]> = {};
   const complete = opts.complete === undefined ? [...typeByLogical.keys()] : [...opts.complete];
   for (const logicalId of complete) {
     const type = typeByLogical.get(logicalId);
     if (type === undefined) continue;
-    if (!current?.[type]) {
+    const before = ownEntry(prevPending, logicalId) ?? [];
+    const cur = ownEntry(current, type);
+    if (!cur) {
       // schema not fetched this run: nothing was re-decided, keep what was pending
-      if (prevPending[logicalId] && inTemplate(type))
-        pending[logicalId] = [...prevPending[logicalId]];
+      if (before.length > 0 && inTemplate(type)) pending[logicalId] = [...before];
       continue;
     }
-    if (prev[type] === undefined) continue; // first stamp for the type: today's semantics
-    const known = new Set(prev[type]);
-    const candidates = new Set([
-      ...current[type].filter((n) => !known.has(n)),
-      ...(prevPending[logicalId] ?? []),
-    ]);
-    const missed = uncaptured.get(logicalId);
-    const still = [...candidates].filter((n) => missed?.has('') || missed?.has(n)).sort();
-    if (still.length > 0) pending[logicalId] = still;
+    const prevStamp = ownEntry(prev, type);
+    if (prevStamp === undefined) continue; // first stamp for the type: today's semantics
+    const inCurrent = new Set(cur);
+    const known = new Set(prevStamp);
+    const gap = gaps.get(logicalId);
+    const unread = (name: string): boolean => gap?.has('') === true || gap?.has(name) === true;
+    const uncaptured = [...(paths.get(logicalId) ?? [])];
+    const keep = new Set<string>();
+    // a name the stamp gains this run: the whole name when its value went unread, else
+    // exactly the uncaptured value paths under it (a recorded or unset child is watched)
+    for (const name of cur) {
+      if (known.has(name)) continue;
+      if (unread(name)) keep.add(name);
+      else for (const u of uncaptured) if (topLevelProperty(u) === name) keep.add(u);
+    }
+    // a previously pending entry: kept verbatim while its property is absent from the
+    // current schema (nothing could be read or decided); otherwise re-tested like above,
+    // restricted to that entry's own value so a sibling path never inherits the exception
+    for (const e of before) {
+      const name = topLevelProperty(e);
+      if (!inCurrent.has(name) || unread(name)) keep.add(e);
+      else
+        for (const u of uncaptured)
+          if (u === e || isPathUnder(u, e) || isPathUnder(e, u)) keep.add(u);
+    }
+    const sorted = [...keep].sort();
+    const minimal = sorted.filter((e) => !sorted.some((o) => o !== e && isPathUnder(e, o)));
+    if (minimal.length > 0) pending[logicalId] = minimal;
   }
   return {
     ...(Object.keys(stamp).length > 0 && { schemaProperties: stamp }),
@@ -1813,7 +1848,7 @@ function declaredPathIsPromoted(
 }
 
 export const NEW_SCHEMA_PROPERTY_NOTE =
-  'new schema property since record (AWS began exposing it; review and record)';
+  'new schema property, not yet recorded (AWS added it to the resource schema; review and record)';
 
 /**
  * #2004: whether an entry-less undeclared value on a complete resource belongs to a property
@@ -1827,16 +1862,16 @@ function isNewSchemaProperty(
   baseline: BaselineFile,
   current: Record<string, readonly string[]> | undefined
 ): boolean {
-  const stamped = baseline.schemaProperties?.[f.resourceType];
-  const now = current?.[f.resourceType];
+  const stamped = ownEntry(baseline.schemaProperties, f.resourceType);
+  const now = ownEntry(current, f.resourceType);
   if (stamped === undefined || now === undefined) return false;
   const prop = topLevelProperty(f.path);
   if (!now.includes(prop)) return false;
-  // a name the stamp gained while THIS resource's value there went uncaptured (per resource)
-  return (
-    !stamped.includes(prop) ||
-    (baseline.schemaPropertiesPending?.[f.logicalId]?.includes(prop) ?? false)
-  );
+  if (!stamped.includes(prop)) return true;
+  // a value the stamp gained while THIS resource's value there went uncaptured (per resource,
+  // per path: a recorded or since-unset child of the same property is watched as usual)
+  const pending = ownEntry(baseline.schemaPropertiesPending, f.logicalId) ?? [];
+  return pending.some((e) => f.path === e || isPathUnder(f.path, e));
 }
 
 /**

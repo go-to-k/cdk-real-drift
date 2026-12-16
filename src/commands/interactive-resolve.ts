@@ -313,9 +313,9 @@ export function resolveMenuMessage(
   code: number,
   establishOnly = false,
   prefix = '',
-  // #2004: a baseline exists and the only potential drift is properties AWS added to the
-  // registry schema after the record — "no baseline yet" would contradict the report.
-  newSchemaOnly = false
+  // #2004: why the remaining potential drift is unrecorded — with a baseline present,
+  // "no baseline yet" would contradict the report.
+  unrecordedReason: UnrecordedMenuReason = 'no-baseline'
 ): string {
   // Name the region the same way the report header does (#947): after #899 exact-name
   // selection iterates every same-named region instance, so a bare stackName here is
@@ -324,21 +324,30 @@ export function resolveMenuMessage(
   if (establishOnly)
     return `${prefix}${label}: no .cdkrd baseline yet — record the current state as your baseline?`;
   if (code === 1) return `${prefix}${label}: drift found — what do you want to do?`;
-  return newSchemaOnly
-    ? `${prefix}${label}: potential drift found (properties AWS added to the resource schema after your last record) — what do you want to do?`
-    : `${prefix}${label}: potential drift found (live-only, no baseline yet) — what do you want to do?`;
+  const why =
+    unrecordedReason === 'new-schema'
+      ? 'properties AWS added to the resource schema, not yet recorded'
+      : unrecordedReason === 'not-in-baseline'
+        ? 'live-only, not in your baseline'
+        : 'live-only, no baseline yet';
+  return `${prefix}${label}: potential drift found (${why}) — what do you want to do?`;
 }
 
-/** #2004: true when a baseline exists and every unrecorded finding is a property AWS added
- *  to the registry schema after the record (the menu then must not say "no baseline yet").
+export type UnrecordedMenuReason = 'no-baseline' | 'not-in-baseline' | 'new-schema';
+
+/** #2004: why the unrecorded findings are unrecorded, for the top menu. No baseline →
+ *  'no-baseline'; a baseline where every unrecorded value is a property AWS added to the
+ *  registry schema → 'new-schema'; any other mix with a baseline → 'not-in-baseline'.
  *  Pure + exported. */
-export function isNewSchemaOnly(baseline: unknown, findings: readonly Finding[]): boolean {
+export function unrecordedMenuReason(
+  baseline: unknown,
+  findings: readonly Finding[]
+): UnrecordedMenuReason {
+  if (baseline === undefined) return 'no-baseline';
   const unrecorded = findings.filter((f) => f.unrecorded === true);
-  return (
-    baseline !== undefined &&
-    unrecorded.length > 0 &&
-    unrecorded.every((f) => f.newSchemaProperty === true)
-  );
+  return unrecorded.length > 0 && unrecorded.every((f) => f.newSchemaProperty === true)
+    ? 'new-schema'
+    : 'not-in-baseline';
 }
 
 export async function resolveInteractively(p: ResolveParams): Promise<number> {
@@ -390,7 +399,7 @@ export async function resolveInteractively(p: ResolveParams): Promise<number> {
         code,
         establishOnly,
         p.positionPrefix ?? '',
-        isNewSchemaOnly(baseline, reconciled)
+        unrecordedMenuReason(baseline, reconciled)
       ),
       options,
       initialValue: 'nothing',

@@ -317,11 +317,91 @@ describe('#2004 buildSchemaProperties (record)', () => {
   });
 
   it.each([`${NEW}[Key=x]`, `${NEW}[0]`, `${NEW}.A[id].B`])(
-    'a bracketed / nested path %s maps to its top-level property',
+    'a bracketed / nested path %s under a new property is pending as that exact path',
     (path) => {
-      expect(build([undeclared({ path })]).schemaPropertiesPending).toEqual({ Role: [NEW] });
+      expect(build([undeclared({ path })]).schemaPropertiesPending).toEqual({ Role: [path] });
+      // ...and applyBaseline reads it back under the same path (and only there)
+      const b = baseline({
+        schemaProperties: { [ROLE]: NEW_ROLE_SCHEMA },
+        schemaPropertiesPending: { Role: [path] },
+      });
+      const [hit, sibling] = applyBaseline(
+        [undeclared({ path }), undeclared({ path: `${NEW}.Other` })],
+        b,
+        { currentSchemaProperties: CURRENT }
+      );
+      expect(hit!.newSchemaProperty).toBe(true);
+      expect(sibling!.note).toBe('appeared since record');
     }
   );
+
+  it('R1: a pending entry survives a re-record while its property is absent from the schema', () => {
+    const p = baseline({
+      schemaProperties: { [ROLE]: NEW_ROLE_SCHEMA },
+      schemaPropertiesPending: { Role: [NEW] },
+    });
+    // the property briefly dropped out of the fetched schema: no finding for it this run
+    const during = build([], ['Role'], [], p, { [ROLE]: OLD_ROLE_SCHEMA });
+    expect(during.schemaPropertiesPending).toEqual({ Role: [NEW] });
+    // it comes back, the value is unchanged and still not recorded -> inventory, not drift
+    const [f] = applyBaseline([undeclared()], baseline(during), {
+      currentSchemaProperties: CURRENT,
+    });
+    expect(f!.newSchemaProperty).toBe(true);
+    expect(f!.unrecorded).toBe(true);
+  });
+
+  it('R2: recording P.A while P.B is declined keeps only P.B pending; P.A and new children are watched', () => {
+    const pa = undeclared({ path: `${NEW}.A`, nested: true, actual: 1 });
+    const pb = undeclared({ path: `${NEW}.B`, nested: true, actual: 2 });
+    const out = build([pa, pb], ['Role'], [entry('Role', `${NEW}.A`)]);
+    expect(out.schemaPropertiesPending).toEqual({ Role: [`${NEW}.B`] });
+    const b = baseline({
+      ...out,
+      recorded: [{ ...entry('Role', `${NEW}.A`), value: 1 }],
+    });
+    const [a, bb, c] = applyBaseline(
+      [{ ...pa, actual: 9 }, pb, undeclared({ path: `${NEW}.C`, nested: true })],
+      b,
+      { currentSchemaProperties: CURRENT }
+    );
+    expect(a!.desired).toBe(1); // recorded child: compared against its entry -> drift
+    expect(a!.unrecorded).toBeUndefined();
+    expect(bb!.newSchemaProperty).toBe(true); // the declined child stays inventory
+    expect(c!.note).toBe('appeared since record'); // a child that appeared later is drift
+  });
+
+  it('R2: a child at its AWS default (folded, nothing to record) is not pending', () => {
+    const atDefault: Finding = { ...undeclared({ path: `${NEW}.B` }), tier: 'atDefault' };
+    expect(build([atDefault], ['Role']).schemaPropertiesPending).toBeUndefined();
+  });
+
+  it('R3: logicalIds / types named like Object.prototype members never crash or match', () => {
+    const p = baseline({
+      completeResources: ['constructor', 'toString'],
+      schemaProperties: { [ROLE]: OLD_ROLE_SCHEMA },
+    });
+    const types = new Map([
+      ['constructor', ROLE],
+      ['toString', 'hasOwnProperty'],
+    ]);
+    expect(() =>
+      buildSchemaProperties(CURRENT, [], [], p, {
+        typeByLogical: types,
+        complete: ['constructor', 'toString'],
+      })
+    ).not.toThrow();
+    const out = applyBaseline(
+      [
+        undeclared({ logicalId: 'constructor', path: 'MaxSessionDuration' }),
+        undeclared({ logicalId: 'toString', resourceType: 'toString', path: 'X' }),
+      ],
+      p,
+      { currentSchemaProperties: CURRENT }
+    );
+    expect(out[0]!.note).toBe('appeared since record');
+    expect(out[1]!.note).toBe('appeared since record');
+  });
 
   it('a stamped name is never pending because its value went unrecorded', () => {
     const f = undeclared({ path: 'MaxSessionDuration', actual: 7200 });
@@ -588,6 +668,8 @@ describe('#2004 text report', () => {
     expect(unrecordedPreamble([plain], true)).toMatch(/couldn't fully snapshot/);
     const mixed = unrecordedPreamble([plain, schema], true);
     expect(mixed).toMatch(/couldn't fully snapshot/);
-    expect(mixed).toMatch(/new schema property since record/);
+    expect(mixed).toMatch(/new schema property, not yet recorded/);
+    expect(unrecordedPreamble([schema], true)).toMatch(/have not been captured in your baseline/);
+    expect(unrecordedPreamble([schema], true)).not.toMatch(/after your last record/);
   });
 });

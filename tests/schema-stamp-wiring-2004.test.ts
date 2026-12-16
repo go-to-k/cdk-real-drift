@@ -15,16 +15,22 @@ import {
 } from '@aws-sdk/client-cloudformation';
 import { mockClient } from 'aws-sdk-client-mock';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { baselinePath, writeBaselineFile } from '../src/baseline/baseline-file.js';
+import {
+  type BaselineFile,
+  baselinePath,
+  NEW_SCHEMA_PROPERTY_NOTE,
+  writeBaselineFile,
+} from '../src/baseline/baseline-file.js';
 import { checkApplyBaselineOpts } from '../src/commands/check.js';
 import { gatherFindings } from '../src/commands/gather.js';
 import {
   baselineOpts as interactiveBaselineOpts,
-  isNewSchemaOnly,
+  unrecordedMenuReason,
   pickerLabel,
   resolveMenuMessage,
 } from '../src/commands/interactive-resolve.js';
-import { recordStack, revertBaselineOpts } from '../src/commands/stack-actions.js';
+import { recordStack, revertBaselineOpts, revertStack } from '../src/commands/stack-actions.js';
+import type { GatherResult } from '../src/commands/gather.js';
 import type { Desired } from '../src/desired/template-adapter.js';
 import { buildStackJson } from '../src/report/report.js';
 import type { Finding } from '../src/types.js';
@@ -53,7 +59,7 @@ const flagged: Finding = {
   actual: 3600,
   unrecorded: true,
   newSchemaProperty: true,
-  note: 'new schema property since record (AWS began exposing it; review and record)',
+  note: NEW_SCHEMA_PROPERTY_NOTE,
 };
 
 describe('#2004 applyBaseline option wiring', () => {
@@ -183,11 +189,73 @@ describe('#2004 output surfaces', () => {
 
   it('the interactive picker row is tagged, and the menu does not claim "no baseline yet"', () => {
     expect(pickerLabel(flagged)).toContain(' · unrecorded · new schema property');
-    expect(isNewSchemaOnly({}, [flagged])).toBe(true);
-    expect(isNewSchemaOnly(undefined, [flagged])).toBe(false);
-    expect(isNewSchemaOnly({}, [{ ...flagged, newSchemaProperty: undefined }])).toBe(false);
-    const msg = resolveMenuMessage('S', 'r', 0, false, '', true);
-    expect(msg).toContain('properties AWS added to the resource schema after your last record');
+    expect(unrecordedMenuReason({}, [flagged])).toBe('new-schema');
+    expect(unrecordedMenuReason(undefined, [flagged])).toBe('no-baseline');
+    const plain = { ...flagged, newSchemaProperty: undefined };
+    expect(unrecordedMenuReason({}, [flagged, plain])).toBe('not-in-baseline');
+    expect(resolveMenuMessage('S', 'r', 0, false, '', 'not-in-baseline')).not.toContain(
+      'no baseline yet'
+    );
+    const msg = resolveMenuMessage('S', 'r', 0, false, '', 'new-schema');
+    expect(msg).toContain('properties AWS added to the resource schema, not yet recorded');
     expect(msg).not.toContain('no baseline yet');
+  });
+});
+
+describe('#2004 revertStack reconciles with the current schema (call-site guard)', () => {
+  it('a new-schema value is not planned as a removal of appeared drift', async () => {
+    const cfn = mockClient(CloudFormationClient);
+    cfn
+      .on(DescribeStacksCommand)
+      .resolves({ Stacks: [{ StackStatus: 'CREATE_COMPLETE' } as never] });
+    const d = desired({
+      resources: [{ logicalId: 'Role', resourceType: ROLE, physicalId: 'Role-phys', declared: {} }],
+    } as Partial<Desired>);
+    const b: BaselineFile = {
+      schemaVersion: 2,
+      stackName: d.stackName,
+      region: d.region,
+      accountId: d.accountId,
+      capturedAt: '',
+      templateHash: '',
+      recorded: [],
+      completeResources: ['Role'],
+      schemaProperties: { [ROLE]: ['RoleName'] },
+    };
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((m?: unknown) => logs.push(String(m)));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const outcome = await revertStack({
+        stackName: d.stackName,
+        region: d.region,
+        gathered: {
+          desired: d,
+          findings: [
+            {
+              ...flagged,
+              unrecorded: undefined,
+              newSchemaProperty: undefined,
+              note: undefined,
+              physicalId: 'Role-phys',
+            } as Finding,
+          ],
+          schemas: new Map(),
+          liveByLogical: new Map(),
+        } as unknown as GatherResult,
+        baseline: b,
+        config: { ignore: [] } as never,
+        dryRun: true,
+        yes: true,
+        removeUnrecorded: false,
+        verbose: false,
+        interactive: false,
+      });
+      // reconciled as unrecorded inventory -> nothing to revert without --remove-unrecorded
+      expect(outcome.plannedOps ?? 0).toBe(0);
+    } finally {
+      vi.restoreAllMocks();
+      cfn.restore();
+    }
   });
 });

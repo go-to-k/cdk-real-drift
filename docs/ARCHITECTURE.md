@@ -962,7 +962,7 @@ replace it — lives in [why-a-baseline-file.md](why-a-baseline-file.md).
   "observedDefaults": [ { "logicalId", "resourceType", "path" }, ... ],
   "enumeratedParents": [ { "logicalId", "resourceType" }, ... ],
   "schemaProperties": { "<resourceType>": [ "<top-level schema property>", ... ] },
-  "schemaPropertiesPending": { "<logicalId>": [ "<stamped name not yet captured>" ] } }
+  "schemaPropertiesPending": { "<logicalId>": [ "<property or value path not yet captured>" ] } }
 ```
 
 `observedDefaults` (additive, optional — #1637) records the CURATED top-level paths
@@ -1037,17 +1037,20 @@ additive and optional; never the EMPTY DescribeType-failure fallback nor a missi
 template are pruned. `applyBaseline` takes the schema fetched THIS run as
 `currentSchemaProperties`; an entry-less value on a complete resource whose top-level
 property is absent from the stamp but present in the current schema is tagged
-`unrecorded` + `newSchemaProperty` with the note `new schema property since record`
+`unrecorded` + `newSchemaProperty` with the note `new schema property, not yet recorded`
 — inventory, not `--fail` drift. A key in NEITHER schema (a cdkrd-synthesized or
 SDK-override reader key) keeps the confirmed drift, so override types need no
 special case. The stamp always advances; the exception is per RESOURCE
-(`schemaPropertiesPending`, logicalId -> names): when the stamp gains a name, a
-complete resource whose value there went uncaptured — declined, ignored, the whole
-resource unread (skipped / deleted / whole-resource readGap / model read failed), or a
-readGap on that property — keeps the name pending and its value stays inventory, while
-a correctly-read sibling of the same type is watched as usual. A property-level
-readGap on another property does not count. A later record that captures the value
-(or reads the resource with the property unset) clears it. Nested additions under an existing property are out of scope (the
+(`schemaPropertiesPending`, logicalId -> property names or value paths): when the
+stamp gains a name, a complete resource keeps the whole NAME pending if its value went
+unread (the whole resource skipped / deleted / whole-resource readGap / model read
+failed, or a readGap on that property), else exactly the PATHS of values under it that
+were declined or ignored. Those values stay inventory; a correctly-read sibling of the
+same type, a recorded child of the property (compared against its entry) and a child
+that appears later are watched as usual. A property-level readGap on another property
+does not count. A pending entry survives a re-record while its property is absent from
+the current schema; otherwise a record that captures the value (or reads it unset)
+clears it. Map lookups use own keys only, so a logicalId like `constructor` is safe. Nested additions under an existing property are out of scope (the
 stamp is top-level only), as are the `added`-tier and `observedDefaults` mechanisms
 (neither keys on a schema property). An old baseline or an unstamped type keeps the
 pre-#2004 behavior.
