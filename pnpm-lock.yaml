@@ -318,8 +318,8 @@ importers:
         specifier: ^3.1163.0
         version: 3.1168.0
       '@aws-sdk/client-rds':
-        specifier: ^3.1163.0
-        version: 3.1168.0
+        specifier: ^3.1173.0
+        version: 3.1173.0
       '@aws-sdk/client-redshift-serverless':
         specifier: ^3.1163.0
         version: 3.1168.0
@@ -718,8 +718,8 @@ packages:
     resolution: {integrity: sha512-7JTCVEOdjXbMuOxBq0uNxXWvFn6RutPS4OYI3zuPeMYHsxUr5f/LSRjX3k7Bmj5PTmySe0Adk1h3FFnNRKIZlA==}
     engines: {node: '>=20.0.0'}
 
-  '@aws-sdk/client-rds@3.1168.0':
-    resolution: {integrity: sha512-hpWK4J3y55eM56xACzRmywPeSbYm0FSliMk3FcfPM3HMYh7bbYtXSGjeA/BODtCXcMoxRu5pwsvxP6Ag/37k7g==}
+  '@aws-sdk/client-rds@3.1173.0':
+    resolution: {integrity: sha512-s3+Uk+ND5B0953eNyNcMxp7x8PX81RJJ9t/8/dgls0+69yLLVuxRriFGJG/EHWRdPelH54cZsfnLGlpt+2fuRw==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-redshift-serverless@3.1168.0':
@@ -2059,6 +2059,7 @@ packages:
   dts-resolver@3.0.0:
     resolution: {integrity: sha512-1T1f+z+4tl9XD+m+0HBgWoL/nm0bOIffyWaUuUSBlFg/86IWvfx+wjNaO/ybU0AJzG9/Mi5hBUgGV6zCmWEN7Q==}
     engines: {node: ^22.18.0 || >=24.0.0}
+    deprecated: 'Deprecated: oxc-resolver now has a built-in .d.ts resolver. Use ResolverFactory#resolveDtsSync from oxc-resolver >= 11.25.0 instead. See https://github.com/sxzz/dts-resolver#migration'
     peerDependencies:
       oxc-resolver: '>=11.0.0'
     peerDependenciesMeta:
@@ -3486,13 +3487,13 @@ snapshots:
       '@smithy/types': 4.15.0
       tslib: 2.9.1
 
-  '@aws-sdk/client-rds@3.1168.0':
+  '@aws-sdk/client-rds@3.1173.0':
     dependencies:
-      '@aws-sdk/core': 3.981.0
-      '@aws-sdk/credential-provider-node': 3.972.97
+      '@aws-sdk/core': 3.981.1
+      '@aws-sdk/credential-provider-node': 3.972.98
       '@aws-sdk/middleware-sdk-rds': 3.972.72
       '@aws-sdk/types': 3.975.1
-      '@smithy/core': 3.40.0
+      '@smithy/core': 3.41.0
       '@smithy/fetch-http-handler': 5.8.1
       '@smithy/node-http-handler': 4.14.2
       '@smithy/types': 4.15.0

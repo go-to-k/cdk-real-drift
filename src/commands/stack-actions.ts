@@ -449,6 +449,7 @@ function revertOpKey(item: RevertItem, op: RevertItem['ops'][number]): string {
  * husk strip, and a husk strip can never be sent alone as a user-chosen write.
  */
 export function filterRevertPlan(plan: RevertPlan, picked: Set<string>): RevertPlan {
+  const refused: RevertPlan['notRevertable'] = [];
   const items = plan.items
     .map((item) => {
       const realSelected = item.ops.filter(
@@ -457,12 +458,25 @@ export function filterRevertPlan(plan: RevertPlan, picked: Set<string>): RevertP
       // No real op survived the pick → drop the whole item (contract ops included), so a
       // bucket the user chose nothing for is never written a contract-only patch.
       if (realSelected.length === 0) return { ...item, ops: [] };
+      // #2005: an ATOMIC group item is all-or-nothing — a partial pick refuses the item here,
+      // before the confirm, rather than shrinking (or failing) the write.
+      const real = item.ops.filter((op) => !isContractOp(op));
+      if (item.ops.some((op) => op.atomicPaths) && realSelected.length < real.length) {
+        refused.push({
+          displayId: item.displayId,
+          resourceType: item.resourceType,
+          path: real.map((op) => op.path.replace(/^\//, '')).join(', '),
+          reason:
+            'these properties revert only together, in one call — select all of their rows or none; nothing is written for any of them',
+        });
+        return { ...item, ops: [] };
+      }
       // At least one real op is kept → carry EVERY contract op through with it.
       const contract = item.ops.filter(isContractOp);
       return { ...item, ops: [...contract, ...realSelected] };
     })
     .filter((item) => item.ops.length > 0);
-  return { items, notRevertable: plan.notRevertable };
+  return { items, notRevertable: [...plan.notRevertable, ...refused] };
 }
 
 export function revertSelectMessage(stackName: string, region: string): string {
@@ -477,7 +491,11 @@ export function revertSelectMessage(stackName: string, region: string): string {
  * AWS; this is purely the user-facing intent count. Pure + exported for unit tests.
  */
 export function realOpCount(plan: RevertPlan): number {
-  return plan.items.reduce((n, i) => n + i.ops.filter((op) => !isContractOp(op)).length, 0);
+  // #2005: a `listed` contract op is an implied write the plan names — it counts.
+  return plan.items.reduce(
+    (n, i) => n + i.ops.filter((op) => !isContractOp(op) || op.listed === true).length,
+    0
+  );
 }
 
 // ---- record ----
@@ -1042,7 +1060,10 @@ export function formatPlan(
     // #967: a CONTRACT op (null-husk strip) is plumbing, not a user-chosen revert — omit
     // it from the itemized plan (it is not counted or selectable either). A resource whose
     // only ops are contract ops never reaches here: filterRevertPlan drops such an item.
-    const humans = item.ops.filter((op) => !isContractOp(op)).map((op) => op.human);
+    // #2005: a `listed` contract op is an implied AWS write the confirmed plan must name.
+    const humans = item.ops
+      .filter((op) => !isContractOp(op) || op.listed === true)
+      .map((op) => op.human);
     if (g) g.humans.push(...humans);
     else
       planByResource.set(item.logicalId, {
@@ -1395,6 +1416,8 @@ export async function revertStack(p: RevertStackParams): Promise<RevertOutcome> 
     // which never includes the (unpickable) GetTemplate-masked readGaps the whole-array
     // mask guard correlates against.
     maskReadGapKeys: maskReadGapKeysOf(reconciled),
+    // #2005: an atomic group is judged on everything check reported, not just the picks.
+    fullFindings: reconciled,
     // so a CONTEXT_ARN_DEFAULTS-pinned set-default (GuardDuty entity-set
     // ExpectedBucketOwner, #1694) resolves its {accountId}/{region} placeholder.
     identity: { accountId: gathered.desired.accountId, region },
@@ -1475,7 +1498,11 @@ export async function revertStack(p: RevertStackParams): Promise<RevertOutcome> 
         out(style.note('aborted.'));
         return { exit: 0, aborted: true };
       }
+      const before = plan.notRevertable.length;
       plan = filterRevertPlan(plan, new Set(picked));
+      // #2005: a partial pick of an atomic group is refused here, before the confirm.
+      for (const n of plan.notRevertable.slice(before))
+        out(style.fail(`  NOT revertable: ${n.displayId} [${n.path}] — ${n.reason}`));
       if (plan.items.length === 0) {
         out(style.note('nothing selected — aborted.'));
         return { exit: 0, aborted: true };
@@ -1950,7 +1977,15 @@ export function availableActions(
   findings: Finding[],
   baseline: BaselineFile | undefined,
   schemas: Map<string, SchemaInfo>,
-  removeUnrecorded: boolean
+  removeUnrecorded: boolean,
+  // #2005: the declared model + raw live model per logical id, so a plan whose revertability
+  // depends on declared intent (the RDS cluster VPC restore needs the literal password)
+  // judges it exactly as `revert` will. Omitted = none (legacy callers / tests).
+  context: {
+    declaredForLogical?: (logicalId: string) => Record<string, unknown> | undefined;
+    liveByLogical?: Map<string, Record<string, unknown>>;
+    identity?: { accountId: string; region: string };
+  } = {}
 ): Actions {
   const recordable = findings.some((f) => f.tier === 'undeclared' || f.tier === 'added');
   // R141: with NO baseline file yet, `record` is ALWAYS offered — it writes the initial
@@ -1968,6 +2003,6 @@ export function availableActions(
   const ignore = findings.some(
     (f) => f.tier === 'declared' || f.tier === 'undeclared' || f.tier === 'added'
   );
-  const plan = buildRevertPlan(findings, baseline, { removeUnrecorded, schemas });
+  const plan = buildRevertPlan(findings, baseline, { removeUnrecorded, schemas, ...context });
   return { record, ignore, revert: plan.items.length > 0 };
 }

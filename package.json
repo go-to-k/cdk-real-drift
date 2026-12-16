@@ -96,7 +96,7 @@
     "@aws-sdk/client-mediaconvert": "^3.1163.0",
     "@aws-sdk/client-memorydb": "^3.1163.0",
     "@aws-sdk/client-opensearch": "^3.1163.0",
-    "@aws-sdk/client-rds": "^3.1163.0",
+    "@aws-sdk/client-rds": "^3.1173.0",
     "@aws-sdk/client-redshift-serverless": "^3.1163.0",
     "@aws-sdk/client-route-53": "^3.1163.0",
     "@aws-sdk/client-s3": "^3.1163.0",

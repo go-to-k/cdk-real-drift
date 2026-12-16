@@ -25,6 +25,9 @@ import {
   elbTargetGroupDerivedHealthCheckPort,
   elbTargetGroupDerivedHealthCheckProtocol,
   logsDeliveryDerivedRetention,
+  isRdsExpressCluster,
+  RDS_CLUSTER_NETWORKING_PATHS,
+  rdsClusterDerivedNetworkingDefaults,
   rdsReplicaDerivedBackupRetention,
   route53HealthCheckDerivedPort,
 } from '../normalize/derived-defaults.js';
@@ -41,6 +44,7 @@ import { SDK_OVERRIDES } from '../read/overrides.js';
 import type { Finding, SchemaInfo } from '../types.js';
 import {
   SDK_DELETERS,
+  SDK_GROUP_WRITERS,
   SDK_NESTED_WRITERS,
   SDK_PROP_WRITERS,
   SDK_REBUILD_WRITER_TYPES,
@@ -850,6 +854,13 @@ export interface PatchOp {
   // invariants: a real revert op can never be sent without its coupled contract op, and
   // a contract op can never be sent alone as a user-chosen write.
   contract?: boolean;
+  // #2005: a CONTRACT op that is nonetheless a real AWS write the plan must NAME (an implied
+  // write of an atomic group transition — the subnet group, the master password re-send).
+  // Listed in the printed plan; still never a selectable row and never sent alone.
+  listed?: boolean;
+  // #2005: on an atomic group item's trigger op — the item's COMPLETE op-path set as planned.
+  // The writer refuses when any is missing (a partial selection must not shrink the write).
+  atomicPaths?: string[];
   human: string; // one-line description for the plan display
 }
 
@@ -1223,6 +1234,10 @@ export interface RevertOptions {
   // Absent (unit calls without it): derived paths fall back to the static routes exactly
   // as before — fail-safe.
   declaredForLogical?: (logicalId: string) => Record<string, unknown> | undefined;
+  // #2005: the FULL reconciled finding set (baseline + ignores applied, BEFORE any
+  // per-finding selection). An atomic group's membership is judged on it, so a selection
+  // covering only part of a group refuses at plan time. Absent = `findings` itself.
+  fullFindings?: readonly Finding[];
 }
 
 // True when a finding path is AT or UNDER any create-only schema path. The schema's
@@ -1310,6 +1325,55 @@ export function buildRevertPlan(
   // the WHOLE declared array converges deterministically regardless of live order. Track the
   // (logicalId, arrayPath) pairs already emitted so N element findings yield ONE op.
   const wholeArrayEmitted = new Set<string>();
+  // #2005: an atomic group (SDK_GROUP_WRITERS) is decided on the FULL finding set — before
+  // any per-finding selection — so neither a skipped nor a refused member can come back as an
+  // implied write or leak to Cloud Control. A resource whose full set has a finding at the
+  // spec's trigger path is group-bound: EVERY finding at a group path then reverts only in the
+  // group item. If any member is ignored, unrecorded without --remove-unrecorded, or not
+  // selected while another member is, the WHOLE group is refused with ONE entry.
+  const full = opts.fullFindings ?? findings;
+  const findingKey = (f: Finding): string => `${f.logicalId}\0${f.path}`;
+  const selectedKeys = new Set(findings.map(findingKey));
+  const groupBound = new Set<string>();
+  const groupMembers = new Map<string, string[]>();
+  for (const t of full) {
+    const spec = SDK_GROUP_WRITERS[t.resourceType];
+    if (!spec || t.path !== spec.trigger || groupBound.has(t.logicalId)) continue;
+    if (t.tier !== 'declared' && t.tier !== 'undeclared' && t.tier !== 'ignored') continue;
+    groupBound.add(t.logicalId);
+    const members = full.filter(
+      (m) =>
+        m.logicalId === t.logicalId &&
+        spec.paths.has(m.path) &&
+        (m.tier === 'declared' || m.tier === 'undeclared' || m.tier === 'ignored')
+    );
+    groupMembers.set(
+      t.logicalId,
+      members.map((m) => m.path)
+    );
+    const selected = members.filter((m) => selectedKeys.has(findingKey(m)));
+    if (selected.length === 0) {
+      groupMembers.delete(t.logicalId); // not part of this plan at all
+      continue;
+    }
+    const why: string[] = [];
+    for (const m of members) {
+      if (m.tier === 'ignored') why.push(`${m.path} is ignored`);
+      else if (m.tier === 'undeclared' && m.unrecorded && !opts.removeUnrecorded)
+        why.push(`${m.path} is unrecorded (record it, or pass --remove-unrecorded)`);
+      else if (!selectedKeys.has(findingKey(m))) why.push(`${m.path} is not selected`);
+    }
+    if (why.length > 0)
+      notRevertable.push({
+        displayId: t.constructPath
+          ? withinStackPath(t.constructPath, opts.stackName ?? '')
+          : t.logicalId,
+        resourceType: t.resourceType,
+        path: members.map((m) => m.path).join(', '),
+        reason: `these properties revert only together, in one call, and ${why.join('; ')} — nothing is written for any of them`,
+      });
+    if (why.length > 0) groupMembers.delete(t.logicalId);
+  }
 
   for (let f of findings) {
     // Show the construct path WITHIN the stack (stack/Stage prefix stripped), the same as the
@@ -1317,6 +1381,14 @@ export function buildRevertPlan(
     const displayId = f.constructPath
       ? withinStackPath(f.constructPath, opts.stackName ?? '')
       : f.logicalId;
+    // #2005: a member of a group-bound resource whose group is refused or unselected is
+    // written nowhere (the group's one entry, if any, was pushed above).
+    if (
+      SDK_GROUP_WRITERS[f.resourceType]?.paths.has(f.path) &&
+      groupBound.has(f.logicalId) &&
+      !groupMembers.has(f.logicalId)
+    )
+      continue;
     // Rewrite a per-element unordered-object-array finding to its whole-array path+value, and
     // drop the duplicates (one op per array). A finding whose path is ALREADY the whole array
     // (a length-mismatch drift, e.g. an SG whose live rules reflect sibling resources) is left
@@ -1650,11 +1722,17 @@ export function buildRevertPlan(
     const propScoped =
       !SDK_WRITERS[f.resourceType] &&
       SDK_PROP_WRITERS[f.resourceType]?.[bagElement?.prop ?? f.path] !== undefined;
+    // #2005: a group-scoped SDK writer batches every finding at its paths into ONE sdk item,
+    // but only when the trigger finding is in the plan (else they stay on Cloud Control).
+    const groupSpec = SDK_GROUP_WRITERS[f.resourceType];
+    const inGroup = !SDK_WRITERS[f.resourceType] && !propScoped && !!groupSpec?.paths.has(f.path);
+    const groupScoped = inGroup && groupMembers.has(f.logicalId);
     // A nested-path SDK writer (SDK_NESTED_WRITERS) reverts a DEEP sub-field its predicate
     // matches (e.g. ApiGateway Method integration knobs). Unlike propScoped, every matching
     // nested op of one resource batches into ONE sdk item (no path suffix in the key below) —
     // the writer translates them to the type's native granular API in one or few calls.
-    const nestedScoped = !SDK_WRITERS[f.resourceType] && !propScoped && isNestedSdkWritable(f);
+    const nestedScoped =
+      !SDK_WRITERS[f.resourceType] && !propScoped && !groupScoped && isNestedSdkWritable(f);
     // A JSON-string property (JSON_STRING_PROPS) can NEVER be reverted via Cloud Control:
     // CC re-serializes the JSON it stores into the provider's string field with spaces,
     // which the provider rejects (Config: "Blank spaces are not acceptable") — proven live.
@@ -1758,7 +1836,7 @@ export function buildRevertPlan(
       continue;
     }
     const kind: RevertItem['kind'] =
-      SDK_WRITERS[f.resourceType] || propScoped || nestedScoped ? 'sdk' : 'cc';
+      SDK_WRITERS[f.resourceType] || propScoped || nestedScoped || groupScoped ? 'sdk' : 'cc';
 
     // Reverting an SG's reflected SecurityGroupIngress/Egress is a whole-array CC replacement;
     // merge back the rules declared by sibling standalone SG-rule resources (which the live SG
@@ -1776,7 +1854,9 @@ export function buildRevertPlan(
     const op = revertOp(toRevert, recorded, opts.identity, declaredModel);
     // (#1745: a bag element groups under its BAG prop so declared per-key drift and
     // undeclared bag elements of one resource land in the same writer item)
-    const key = `${f.logicalId} ${kind}${propScoped ? ` ${bagElement?.prop ?? f.path}` : ''}`;
+    const key = `${f.logicalId} ${kind}${propScoped ? ` ${bagElement?.prop ?? f.path}` : ''}${
+      groupScoped ? ' group' : ''
+    }`;
     const item =
       itemsByLogical.get(key) ??
       ({
@@ -1816,6 +1896,56 @@ export function buildRevertPlan(
       }
     }
     itemsByLogical.set(key, item);
+  }
+
+  // #2005: a group-scoped sdk item is ONE atomic transition. Its spec decides, from the
+  // declared model and the raw live model, either to refuse it (ONE not-revertable entry per
+  // resource, carrying the manual command) or to append the implied writes the native call
+  // makes (listed in the plan, never separately selectable) and pin the item's full op set.
+  for (const [key, item] of [...itemsByLogical]) {
+    if (!key.endsWith(' group')) continue;
+    const spec = SDK_GROUP_WRITERS[item.resourceType];
+    if (!spec) continue;
+    // Every member must have reached the item: a member some other bar refused would
+    // otherwise be re-planned as an implied write. Refuse the whole group instead, folding
+    // the members' own entries into one.
+    const members = groupMembers.get(item.logicalId) ?? [];
+    const opPaths = new Set(item.ops.map((o) => o.path.replace(/^\//, '')));
+    const missing = members.filter((m) => !opPaths.has(m));
+    if (missing.length > 0) {
+      itemsByLogical.delete(key);
+      const own = notRevertable.filter(
+        (n) => n.displayId === item.displayId && members.includes(n.path)
+      );
+      for (const n of own) notRevertable.splice(notRevertable.indexOf(n), 1);
+      notRevertable.push({
+        displayId: item.displayId,
+        resourceType: item.resourceType,
+        path: members.join(', '),
+        reason:
+          `these properties revert only together, in one call, and ${missing.join(', ')} cannot be reverted` +
+          (own.length > 0 ? ` (${own.map((n) => `${n.path}: ${n.reason}`).join('; ')})` : '') +
+          ' — nothing is written for any of them',
+      });
+      continue;
+    }
+    const res = spec.finalize(item.ops, {
+      declared: opts.declaredForLogical?.(item.logicalId) ?? {},
+      liveRaw: opts.liveByLogical?.get(item.logicalId),
+      physicalId: item.physicalId,
+      region: opts.identity?.region ?? '<region>',
+    });
+    if ('refuse' in res) {
+      itemsByLogical.delete(key);
+      notRevertable.push({
+        displayId: item.displayId,
+        resourceType: item.resourceType,
+        path: item.ops.map((o) => o.path.replace(/^\//, '')).join(', '),
+        reason: res.refuse,
+      });
+    } else {
+      item.ops = res.ops;
+    }
   }
 
   // #641 symptom 2: a Cloud Control UpdateResource patch is applied by CC to its OWN
@@ -1947,6 +2077,18 @@ function derivedRevertDefaultFor(
     }
     if (path === 'HealthCheckPort')
       return elbTargetGroupDerivedHealthCheckPort(declared['Protocol']);
+  }
+  // #2005: an express-configuration cluster's networking flags derive from
+  // WithExpressConfiguration (write-only, kept in the gather desired model) — the same
+  // derivation classify folds with.
+  if (
+    resourceType === 'AWS::RDS::DBCluster' &&
+    isRdsExpressCluster(declared['WithExpressConfiguration']) &&
+    (RDS_CLUSTER_NETWORKING_PATHS as readonly string[]).includes(path)
+  ) {
+    return rdsClusterDerivedNetworkingDefaults(true)[
+      path as (typeof RDS_CLUSTER_NETWORKING_PATHS)[number]
+    ];
   }
   if (resourceType === 'AWS::RDS::DBInstance' && path === 'BackupRetentionPeriod') {
     return rdsReplicaDerivedBackupRetention(declared['SourceDBInstanceIdentifier']);

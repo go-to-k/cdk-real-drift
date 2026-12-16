@@ -68,6 +68,31 @@ export function rdsReplicaDerivedBackupRetention(
   return sourceDbInstanceIdentifier !== undefined ? 0 : undefined;
 }
 
+// RDS DBCluster networking mode (#2004/#2005). Every cluster is created inside a VPC
+// (VPC networking on, no internet access gateway, IAM database auth off) EXCEPT an
+// express-configuration cluster (WithExpressConfiguration, write-only — callers pass the
+// pre-strip / gather desired value), which is created outside a VPC behind an internet
+// access gateway with IAM auth on. A parameter `Ref` resolves a CFn Boolean to "true".
+export const RDS_CLUSTER_NETWORKING_PATHS = [
+  'EnableVPCNetworking',
+  'EnableInternetAccessGateway',
+  'EnableIAMDatabaseAuthentication',
+] as const;
+export type RdsClusterNetworkingPath = (typeof RDS_CLUSTER_NETWORKING_PATHS)[number];
+export function isRdsExpressCluster(withExpressConfiguration: unknown): boolean {
+  return withExpressConfiguration === true || withExpressConfiguration === 'true';
+}
+export function rdsClusterDerivedNetworkingDefaults(
+  withExpressConfiguration: unknown
+): Record<RdsClusterNetworkingPath, boolean> {
+  const express = isRdsExpressCluster(withExpressConfiguration);
+  return {
+    EnableVPCNetworking: !express,
+    EnableInternetAccessGateway: express,
+    EnableIAMDatabaseAuthentication: express,
+  };
+}
+
 // ECS Service: a DAEMON-scheduled service's rollout band defaults differ from the
 // REPLICA band the static pins encode — MaximumPercent 100 / MinimumHealthyPercent 0
 // (#1740, live variants6-hunt 2026-08-10). The static KNOWN_DEFAULT_PATHS entries
