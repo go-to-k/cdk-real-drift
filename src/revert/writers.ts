@@ -911,15 +911,18 @@ const writeDocDbInstance: SdkWriter = async (ctx, ops) => {
 // call writes is an op the printed plan names, each guarded property carries its check-time
 // value, and the writer writes exactly those ops — refusing a partial selection.
 const RDS_SG_PATH = 'VpcSecurityGroupIds';
+const RDS_SUBNET_PATH = 'DBSubnetGroupName';
+// The group's MEMBERS: every readable property the call may write. A finding at any of them
+// joins the group decision (plan.ts: ignored / unrecorded / unselected / refused → the whole
+// group is refused), so none can come back as an implied write.
 const RDS_NETWORKING_PATHS: ReadonlySet<string> = new Set([
   ...RDS_CLUSTER_NETWORKING_PATHS,
   RDS_SG_PATH,
+  RDS_SUBNET_PATH,
 ]);
-// Properties whose live value the writer re-reads and compares to the check-time `prior`.
-const RDS_GUARDED_PATHS: ReadonlySet<string> = new Set([
-  ...RDS_NETWORKING_PATHS,
-  'DBSubnetGroupName',
-]);
+// Properties whose live value the writer re-reads and compares to the check-time `prior` —
+// the same set: every readable property the call writes.
+const RDS_GUARDED_PATHS: ReadonlySet<string> = RDS_NETWORKING_PATHS;
 // Every path an op of this item may carry (the implied writes included).
 const RDS_WRITER_PATHS: ReadonlySet<string> = new Set([
   ...RDS_GUARDED_PATHS,
@@ -1018,6 +1021,7 @@ export function rdsClusterNetworkingFinalize(
   const out: PatchOp[] = [...ops];
   const gwOp = opAt('EnableInternetAccessGateway');
   const sgOp = opAt(RDS_SG_PATH);
+  const subnetOp = opAt(RDS_SUBNET_PATH);
   const sgRaw = declared[RDS_SG_PATH];
   const authDeclared = authTypeOf(declared);
   if (declared['MasterUserAuthenticationType'] !== undefined && authDeclared === undefined)
@@ -1052,6 +1056,13 @@ export function rdsClusterNetworkingFinalize(
         sortedStrings(sgOp.value).length !== (sgOp.value as unknown[]).length)
     )
       return refuse('the VpcSecurityGroupIds revert target is not the resolved declared list');
+    if (
+      subnetOp &&
+      (subnetOp.op !== 'add' || (str(subnetOp.value) ?? '').toLowerCase() !== subnet.toLowerCase())
+    )
+      return refuse(
+        'the DBSubnetGroupName revert target is not the resolved declared subnet group'
+      );
     if (!gwOp)
       out.push(
         implied(
@@ -1060,13 +1071,14 @@ export function rdsClusterNetworkingFinalize(
           'EnableInternetAccessGateway -> false (required with VPC networking on)'
         )
       );
-    out.push(
-      implied(
-        'DBSubnetGroupName',
-        subnet,
-        `DBSubnetGroupName -> ${subnet} (the declared subnet group; required to re-enter the VPC)`
-      )
-    );
+    if (!subnetOp)
+      out.push(
+        implied(
+          RDS_SUBNET_PATH,
+          subnet,
+          `DBSubnetGroupName -> ${subnet} (the declared subnet group; required to re-enter the VPC)`
+        )
+      );
     if (!sgOp)
       out.push(
         implied(
@@ -1098,6 +1110,7 @@ export function rdsClusterNetworkingFinalize(
       return refuse('the declared password master-user auth cannot apply without VPC networking');
     if (sgRaw !== undefined)
       return refuse('the declared VpcSecurityGroupIds cannot apply without VPC networking');
+    if (subnetOp) return refuse('a DBSubnetGroupName change cannot apply without VPC networking');
     for (const [path, op] of [
       ['EnableInternetAccessGateway', gwOp],
       ['EnableIAMDatabaseAuthentication', iamOp],
@@ -1109,15 +1122,22 @@ export function rdsClusterNetworkingFinalize(
     // `add` cannot apply there.
     if (sgOp && sgOp.op !== 'remove')
       return refuse('security groups cannot be attached without VPC networking');
-    if (!sgOp && sortedStrings(liveRaw?.[RDS_SG_PATH]).length > 0)
+    // Always planned, even with none attached at check: it records the check-time list (the
+    // freshness guard then aborts if a group was attached since) and names the detach.
+    if (!sgOp) {
+      const attached = sortedStrings(liveRaw?.[RDS_SG_PATH]);
       out.push({
         op: 'remove',
         path: `/${RDS_SG_PATH}`,
-        prior: liveRaw?.[RDS_SG_PATH],
+        prior: attached,
         contract: true,
         listed: true,
-        human: 'VpcSecurityGroupIds -> detached (a cluster outside a VPC has none)',
+        human:
+          attached.length > 0
+            ? `VpcSecurityGroupIds -> detached ${JSON.stringify(attached)} (a cluster outside a VPC has none)`
+            : 'VpcSecurityGroupIds -> none attached at check; whatever is attached is detached (a change since check aborts)',
       });
+    }
     out.push(
       implied('MasterUserAuthenticationType', 'iam-db-auth', 'master-user auth -> iam-db-auth')
     );
@@ -1188,8 +1208,11 @@ const writeRdsClusterNetworkingOps = async (
     if (path === 'EnableInternetAccessGateway') input.EnableInternetAccessGateway = flag(op);
     else if (path === 'EnableIAMDatabaseAuthentication')
       input.EnableIAMDatabaseAuthentication = flag(op);
-    else if (path === 'DBSubnetGroupName') input.DBSubnetGroupName = resolvedString(op.value);
-    else if (path === 'MasterUserAuthenticationType') {
+    else if (path === RDS_SUBNET_PATH) {
+      if (!targetVpc)
+        throw new Error('RDS DBCluster cannot change its subnet group without VPC networking');
+      input.DBSubnetGroupName = resolvedString(op.value);
+    } else if (path === 'MasterUserAuthenticationType') {
       if (op.value !== 'password' && op.value !== 'iam-db-auth')
         throw new Error('RDS DBCluster master-user auth target is not password / iam-db-auth');
       input.MasterUserAuthenticationType = op.value;

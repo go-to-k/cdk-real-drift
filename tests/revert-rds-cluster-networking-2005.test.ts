@@ -20,7 +20,7 @@ import {
   resolveSdkWriter,
   SDK_GROUP_WRITERS,
 } from '../src/revert/writers.js';
-import type { Finding } from '../src/types.js';
+import type { Finding, SchemaInfo } from '../src/types.js';
 
 // #2005: an out-of-band move of an Aurora PostgreSQL cluster between VPC networking and
 // internet-access-gateway mode is reverted as ONE atomic ModifyDBCluster: the plan names
@@ -300,6 +300,56 @@ describe('plan: one atomic item naming every write (#2005)', () => {
     );
   });
 
+  // B1: DBSubnetGroupName is written on every VPC restore, so it is a group member too.
+  const subnetDrift = (over: Partial<Finding> = {}): Finding =>
+    F('DBSubnetGroupName', 'other-group', {
+      tier: 'declared',
+      desired: 'stack-subnets-xyz',
+      ...over,
+    });
+
+  it('B1 an ignored DBSubnetGroupName finding refuses the whole group', () => {
+    oneGroupRefusal(
+      plan([...disabled(), subnetDrift({ tier: 'ignored' })], VPC_DECLARED, GATEWAY_RAW),
+      /DBSubnetGroupName is ignored/
+    );
+  });
+
+  it('B1 an unselected DBSubnetGroupName finding refuses the whole group', () => {
+    const full = [...disabled(), subnetDrift()];
+    oneGroupRefusal(
+      plan(disabled(), VPC_DECLARED, GATEWAY_RAW, true, full),
+      /DBSubnetGroupName is not selected/
+    );
+  });
+
+  it('B1 a DBSubnetGroupName finding another plan bar refuses (create-only) refuses the whole group', () => {
+    const createOnly: SchemaInfo = {
+      readOnly: new Set<string>(),
+      writeOnly: new Set<string>(),
+      createOnly: new Set(['DBSubnetGroupName']),
+      readOnlyPaths: [],
+      writeOnlyPaths: [],
+      createOnlyPaths: ['DBSubnetGroupName'],
+      defaults: {},
+      defaultPaths: {},
+    };
+    const p = buildRevertPlan([...disabled(), subnetDrift()], undefined, {
+      removeUnrecorded: true,
+      schemas: new Map([[T, createOnly]]),
+      identity: { accountId: '123456789012', region: REGION },
+      declaredForLogical: () => VPC_DECLARED,
+      liveByLogical: new Map([['Cluster', GATEWAY_RAW]]),
+    });
+    oneGroupRefusal(p, /DBSubnetGroupName cannot be reverted/);
+  });
+
+  it('B1 a selected declared DBSubnetGroupName drift rides the item (no duplicate implied write)', () => {
+    const ops = onlyOps(plan([...disabled(), subnetDrift()], VPC_DECLARED, GATEWAY_RAW));
+    expect(ops.filter((o) => o.path === '/DBSubnetGroupName')).toHaveLength(1);
+    expect(ops.find((o) => o.path === '/DBSubnetGroupName')!.listed).toBeUndefined();
+  });
+
   it('A2 selecting the whole group still plans one sdk item', () => {
     const ops = onlyOps(plan(disabled(), VPC_DECLARED, GATEWAY_RAW, true, disabled()));
     expect(ops.some((o) => o.path === '/EnableVPCNetworking')).toBe(true);
@@ -447,6 +497,20 @@ describe('writer: writes exactly the planned ops (#2005)', () => {
     const ops = vpcRestoreOps().filter((o) => o.path !== '/EnableInternetAccessGateway');
     expect(await errorOf(writer(ctx(VPC_DECLARED), ops))).toMatch(/one atomic change/);
     expect(rds.calls()).toHaveLength(0);
+  });
+
+  it('B2 express: no SGs at check, one attached at write → abort, no write', async () => {
+    const rawNoSg = { ...VPC_RAW, VpcSecurityGroupIds: [] };
+    const ops = onlyOps(plan(movedIntoVpc(), EXPRESS_DECLARED, rawNoSg));
+    const detach = ops.find((o) => o.path === '/VpcSecurityGroupIds')!;
+    expect(detach).toMatchObject({ op: 'remove', listed: true, prior: [] });
+    expect(detach.human).toMatch(/none attached at check/);
+    describes(VPC_LIVE); // sg-user attached after check
+    rds.on(ModifyDBClusterCommand).resolves({});
+    expect(await errorOf(writer(ctx(EXPRESS_DECLARED), ops))).toMatch(
+      /VpcSecurityGroupIds changed since check/
+    );
+    expect(rds.commandCalls(ModifyDBClusterCommand)).toHaveLength(0);
   });
 
   it('N1 a flag absent at check time does not match a live false (strict compare)', async () => {

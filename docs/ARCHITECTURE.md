@@ -895,7 +895,7 @@ only when non-zero — unrecorded values are named as such, never folded into
     a partial multiselect pick refuses at preview, before the confirm. An
     `AWS::RDS::DBCluster` whose `EnableVPCNetworking` drifted batches it with
     `EnableInternetAccessGateway` / `EnableIAMDatabaseAuthentication` /
-    `VpcSecurityGroupIds` into one `rds:ModifyDBCluster`, because RDS validates the
+    `VpcSecurityGroupIds` / `DBSubnetGroupName` (every readable property the call writes is a member AND freshness-guarded) into one `rds:ModifyDBCluster`, because RDS validates the
     networking mode as a unit. The item is ONE atomic transition: at plan time the
     spec's `finalize` either refuses it (one not-revertable entry per resource, with
     the manual command) or appends every implied write as a `listed` contract op the
