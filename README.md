@@ -753,7 +753,11 @@ The table of every drift kind and its section label is up in
   `result:` points you at `cdkrd record` to accept them (or `revert` to remove).
   Once a resource is fully snapshotted, a value that _appears_ later is real drift
   (`appeared since record`) — and the same applies to a whole out-of-band-created
-  child resource once its parent's child inventory is recorded.
+  child resource once its parent's child inventory is recorded. A property AWS
+  added to the resource type's CloudFormation schema after your `record` (so its
+  value only became readable) is the exception: it is listed as potential drift
+  noted `new schema property, not yet recorded` (`newSchemaProperty: true` in `--json`)
+  until you record it.
 - **`↳` origin hint**: when a finding's live value has a recognizable external
   source — e.g. the CloudWatch Application Signals / Lambda Insights
   auto-instrumentation footprint (an added Insights layer + tracer execution
@@ -879,6 +883,8 @@ Optional per-finding fields, present only when they apply:
   changes the tier.
 - `unrecorded` (`true`) — a live-only value (`undeclared` or `added`) with no baseline
   entry yet: **potential drift**, not confirmed drift. Excluded from `drifted`.
+- `newSchemaProperty` (`true`) — set with `unrecorded` when AWS added the top-level
+  property to the type's registry schema after the record; excluded from `drifted`.
 - `attributeKey` — for a `declared` drift inside an identity-keyed attribute bag (ELB
   `LoadBalancerAttributes` / `TargetGroupAttributes`), the `Key` of the changed
   attribute (`path` stays at the bag property; `desired`/`actual` are the scalar value).

@@ -35,6 +35,13 @@ export interface Finding {
   // UNRECORDED inventory item, not drift. Set by applyBaseline; excluded from the
   // verdict/exit and from revert's default plan (record or --remove-unrecorded).
   unrecorded?: boolean;
+  // undeclared tier only (#2004): set together with `unrecorded` when the value has no
+  // baseline entry on a snapshot-complete resource, BUT its top-level property was not in
+  // the registry schema the baseline was recorded against (`BaselineFile.schemaProperties`)
+  // and IS in the current one: AWS added the property to the type's schema after the
+  // record and Cloud Control began returning it, so the value only became READABLE — it is
+  // not an out-of-band change. Inventory to review and record, never confirmed drift.
+  newSchemaProperty?: boolean;
   // declared tier only (R78): for a drift INSIDE an identity-keyed attribute bag
   // (ELB Load/TargetGroupAttributes) this is the Key of the changed attribute. The
   // path stays at the bag property (`LoadBalancerAttributes`) and desired/actual
@@ -239,6 +246,12 @@ export interface SchemaInfo {
   // apart from "schema unavailable" instead of overloading `updatable === undefined` for both.
   // Optional like the above (set by parseSchema; test/corpus fixtures may omit it). (#1091)
   hasHandlers?: boolean | undefined;
+  // #2004: the schema's TOP-LEVEL property names (`Object.keys(properties)`, sorted). `record`
+  // stamps them per type into the baseline (`schemaProperties`) so a later check can tell a
+  // property AWS added to the schema after the record from one that appeared out of band.
+  // Optional: set by parseSchema only — EMPTY (DescribeType failure) and revived corpus
+  // schemas leave it undefined, and such a type is never stamped.
+  propertyNames?: string[];
 }
 
 export interface ResolverContext {

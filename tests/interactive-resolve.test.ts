@@ -256,3 +256,35 @@ describe('per-finding DECISION prompt headers name the region (#1097 — #947 re
     });
   });
 });
+
+// #2004 call-site guard: with a baseline present and only new-schema-property inventory
+// left, the top menu must not say "no baseline yet" (it contradicts the report).
+describe('resolveInteractively — new schema property inventory with a baseline (#2004)', () => {
+  beforeEach(() => {
+    vi.mocked(select).mockReset();
+  });
+
+  it('words the menu for properties AWS added to the schema', async () => {
+    const flagged: Finding = {
+      tier: 'undeclared',
+      logicalId: 'B',
+      physicalId: 'b-phys',
+      resourceType: 'AWS::S3::Bucket',
+      path: 'NewProp',
+      actual: true,
+      unrecorded: true,
+      newSchemaProperty: true,
+    };
+    vi.mocked(select).mockResolvedValueOnce('nothing');
+    await resolveInteractively({
+      ...params(false),
+      findings: [flagged],
+      reconciled: [flagged],
+      baseline: { recorded: [], completeResources: ['B'] },
+      code: 0,
+    } as unknown as Parameters<typeof resolveInteractively>[0]);
+    const menu = vi.mocked(select).mock.calls[0]![0] as { message: string };
+    expect(menu.message).toContain('properties AWS added to the resource schema');
+    expect(menu.message).not.toContain('no baseline yet');
+  });
+});

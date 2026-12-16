@@ -638,6 +638,14 @@ export function parseSchema(schemaJson: string): SchemaInfo {
     freeFormMapPaths,
     ...(Object.keys(propertyTransforms).length > 0 && { propertyTransforms }),
     updatable,
+    // #2004: top-level property names, stamped per type into the baseline by `record`. A
+    // schema with no `properties` object (a missing / empty DescribeType `Schema` body parses
+    // as `{}`) is NOT a real schema fetch: leave it undefined so the type is never stamped —
+    // an empty list would overwrite the stamp and make every property "new" afterwards.
+    ...(schema.properties !== null &&
+      typeof schema.properties === 'object' && {
+        propertyNames: Object.keys(schema.properties).sort(),
+      }),
     hasHandlers,
   };
 }

@@ -2031,6 +2031,26 @@ async function classifyRead(
   });
 }
 
+/**
+ * #2004: the top-level property names of each TEMPLATE resource type's registry schema
+ * fetched this run, for `record` to stamp into the baseline and for applyBaseline to read as
+ * the CURRENT schema. `schemas` only ever holds successful fetches (a DescribeType failure is
+ * never cached, #1067), and a schema without `propertyNames` is not stamped. Types only seen
+ * as out-of-band `added` children are left out: the stamp concerns undeclared properties of
+ * template resources. Pure + exported for unit tests.
+ */
+export function schemaPropertiesByType(
+  resources: readonly DesiredResource[],
+  schemas: ReadonlyMap<string, SchemaInfo>
+): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const r of resources) {
+    const names = schemas.get(r.resourceType)?.propertyNames;
+    if (names) out[r.resourceType] = [...names];
+  }
+  return out;
+}
+
 export async function gatherFindings(
   stackName: string,
   region: string,
@@ -2356,6 +2376,7 @@ export async function gatherFindings(
   // (the pure pipeline inputs + the findings they produced) for offline replay —
   // see src/corpus/record.ts (R63). Account ids are sanitized at record time.
   const corpusDir = process.env[CORPUS_DIR_ENV];
+  const modelRead: string[] = [];
   for (const r of desired.resources) {
     const resourceFindings = await classifyRead(
       cfn,
@@ -2368,6 +2389,11 @@ export async function gatherFindings(
     const read = reads.get(r.logicalId);
     const live = read?.live;
     const schema = schemas.get(r.resourceType);
+    // #2004: the resource's OWN live model was read and classified (the exact complement of
+    // classifyRead's no-physical-id / deleted / not-readable / schema-unavailable exits). A
+    // child-scan or sibling-membership gap on the parent does not unread its model.
+    if (r.physicalId && read && !read.deleted && !read.skippedReason && live && schema)
+      modelRead.push(r.logicalId);
     if (corpusDir && live && schema) {
       await recordCorpusCase(
         corpusDir,
@@ -2381,6 +2407,8 @@ export async function gatherFindings(
       );
     }
   }
+  desired.schemaPropertiesByType = schemaPropertiesByType(desired.resources, schemas);
+  desired.modelReadLogicalIds = modelRead;
   return { desired, findings, schemas, liveByLogical: liveModelMap(reads) };
 }
 

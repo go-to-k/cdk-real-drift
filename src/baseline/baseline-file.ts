@@ -132,6 +132,25 @@ export interface BaselineFile {
   // by design: a re-record whose scan failed (or where the user declined to endorse a
   // present child) drops the marker, falling back to the safe potential-only behavior.
   enumeratedParents?: EnumeratedParentEntry[];
+  // #2004: resourceType -> the TOP-LEVEL property names of the CloudFormation registry
+  // schema the record ran against (sorted). AWS adds properties to a type's schema over
+  // time (region by region), and Cloud Control then starts returning them with their
+  // server-side value — a value that was always in effect and only became READABLE. A
+  // live-only value with no entry on a complete resource whose top-level property is NOT
+  // in this list but IS in the current schema is therefore inventory ("new schema property
+  // since record"), not confirmed "appeared since record" drift. Only a schema actually
+  // fetched is stamped (never the EMPTY DescribeType-failure fallback); a type not fetched
+  // this run keeps its previous stamp. Additive & OPTIONAL: an old baseline without it, or
+  // a type absent from it, keeps today's behavior.
+  schemaProperties?: Record<string, string[]>;
+  // #2004: logicalId -> names (whole property) or value paths in its type's
+  // `schemaProperties` stamp whose value on THIS resource was not captured when the stamp
+  // advanced (the user declined / ignored it, or the
+  // resource or that property went unread). The stamp is per TYPE, so this per-RESOURCE
+  // exception keeps such a value "new schema property" inventory on that resource only,
+  // while a correctly-read sibling of the same type is watched as usual. Cleared when a
+  // record captures the value (or reads the resource with the property unset). Optional.
+  schemaPropertiesPending?: Record<string, string[]>;
 }
 
 // #1737: one `enumeratedParents` marker — the parent's template identity (the same
@@ -158,6 +177,8 @@ const KNOWN_BASELINE_KEYS = new Set<string>([
   'recordedSourceFingerprints',
   'observedDefaults',
   'enumeratedParents',
+  'schemaProperties',
+  'schemaPropertiesPending',
 ]);
 // #1048: the known keys of a `recorded` array element. A typo'd key (`Value`, `vaule`) whose
 // intended `value` is then ABSENT reads as recorded `undefined` — a confirmed-drift false
@@ -318,6 +339,13 @@ export async function loadBaseline(
   validateRecordedSourceFingerprints(parsed.recordedSourceFingerprints, path);
   validateObservedDefaults(parsed.observedDefaults, path);
   validateEnumeratedParents(parsed.enumeratedParents, path);
+  validateSchemaProperties(parsed.schemaProperties, path, 'schemaProperties', 'resourceType');
+  validateSchemaProperties(
+    parsed.schemaPropertiesPending,
+    path,
+    'schemaPropertiesPending',
+    'logicalId'
+  );
   return parsed;
 }
 
@@ -487,6 +515,30 @@ function validateEnumeratedParents(value: unknown, path: string): void {
   });
 }
 
+/**
+ * #2004: validate `schemaProperties` (optional). When present it must be a plain object
+ * mapping resourceType -> array of property-name strings — a bare string would make the
+ * membership test match SUBSTRINGS, and a non-array would crash later. Same loud-vs-silent
+ * principle as validateCompleteResources.
+ */
+function validateSchemaProperties(
+  value: unknown,
+  path: string,
+  field: 'schemaProperties' | 'schemaPropertiesPending',
+  keyName: 'resourceType' | 'logicalId'
+): void {
+  if (value === undefined) return;
+  const at = `baseline file ${path}: \`${field}\``;
+  if (typeof value !== 'object' || value === null || Array.isArray(value))
+    throw new Error(`${at} must be an object mapping ${keyName} to an array of property names`);
+  for (const [type, names] of Object.entries(value as Record<string, unknown>)) {
+    if (!Array.isArray(names)) throw new Error(`${at}: "${type}" must map to an array of strings`);
+    names.forEach((n, i) => {
+      if (typeof n !== 'string') throw new Error(`${at}: "${type}"[${i}] must be a string`);
+    });
+  }
+}
+
 /** Deterministic order for `recorded` entries: lexicographic by (logicalId, path).
  *  The single point where order is imposed — read/compare logic is order-independent,
  *  so this only affects the bytes on disk. Without it the entries inherit findings
@@ -534,13 +586,21 @@ function sortedSourceFingerprints(
   return out;
 }
 
+function sortedSchemaProperties(m: Record<string, string[]>): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const type of Object.keys(m).sort()) out[type] = [...new Set(m[type])].sort();
+  return out;
+}
+
 export async function writeBaselineFile(b: BaselineFile): Promise<string> {
   const p = baselinePath(b.stackName, b.accountId, b.region);
   await mkdir(dirname(p), { recursive: true });
   // sort at the write point (not per entry-generation path) so every caller — record,
   // selective record, check's first-run offer — lands the same deterministic order.
+  // #2004: an EMPTY stamp is dropped (not spread through), so old-shaped files stay identical.
+  const { schemaProperties, schemaPropertiesPending, ...rest } = b;
   const stable: BaselineFile = {
-    ...b,
+    ...rest,
     recorded: sortRecorded(b.recorded),
     ...(b.completeResources ? { completeResources: [...b.completeResources].sort() } : {}),
     // #674/#792: write the physical-id map with sorted keys so the JSON stays byte-stable
@@ -587,6 +647,13 @@ export async function writeBaselineFile(b: BaselineFile): Promise<string> {
               (a.resourceType < c.resourceType ? -1 : a.resourceType > c.resourceType ? 1 : 0)
           ),
         }
+      : {}),
+    // #2004: sorted type keys and sorted, de-duplicated names, so the stamp is byte-stable.
+    ...(schemaProperties && Object.keys(schemaProperties).length > 0
+      ? { schemaProperties: sortedSchemaProperties(schemaProperties) }
+      : {}),
+    ...(schemaPropertiesPending && Object.keys(schemaPropertiesPending).length > 0
+      ? { schemaPropertiesPending: sortedSchemaProperties(schemaPropertiesPending) }
       : {}),
   };
   await writeFile(p, JSON.stringify(stable, null, 2) + '\n', 'utf8'); // pretty + stable for clean PR diffs
@@ -703,6 +770,20 @@ export async function writeBaseline(
     // declining to record a child must not let it later false-confirm as "appeared").
     // Optional: an omitting caller writes no marker (safe potential-only behavior).
     enumeratedParents?: EnumeratedParentEntry[] | undefined;
+    // #2004: resourceType -> top-level property names of the schema fetched this run
+    // (Desired's `schemaPropertiesByType`). Written as the baseline `schemaProperties`
+    // stamp via buildSchemaProperties. Optional: an omitting caller carries the previous
+    // stamp forward unchanged.
+    schemaProperties?: Record<string, string[]> | undefined;
+    // #2004: the template's logicalId -> resourceType, so a previous stamp is pruned only
+    // for a type that left the template (never for one whose DescribeType merely failed this
+    // run), and a per-resource pending exception finds its type. Optional: an omitting
+    // caller prunes nothing.
+    templateTypeByLogical?: ReadonlyMap<string, string> | undefined;
+    // #2004: logicalIds whose own live model was read this run (Desired's
+    // `modelReadLogicalIds`). Optional: omitted, a whole-model miss is inferred from the
+    // findings (skipped / deleted / model read failed / a whole-resource readGap).
+    modelReadLogicalIds?: string[] | undefined;
   } = {}
 ): Promise<{ path: string; count: number }> {
   const allIds = opts.allLogicalIds ?? [
@@ -745,6 +826,12 @@ export async function writeBaseline(
     // #1737: persist the child-scan-complete parent markers, so a later check can confirm
     // that an added child with no recorded entry APPEARED after this record.
     ...buildEnumeratedParents(opts.enumeratedParents, findings, recorded),
+    // #2004: the per-type schema property-name stamp.
+    ...buildSchemaProperties(opts.schemaProperties, findings, recorded, opts.previous, {
+      typeByLogical: opts.templateTypeByLogical,
+      modelRead: opts.modelReadLogicalIds,
+      complete: completeResources,
+    }),
   });
   return { path, count: recorded.length };
 }
@@ -780,6 +867,162 @@ export function buildEnumeratedParents(
         (a.resourceType < c.resourceType ? -1 : a.resourceType > c.resourceType ? 1 : 0)
     );
   return out.length > 0 ? { enumeratedParents: out } : {};
+}
+
+// #2004: the top-level property a finding path belongs to (`A.B[id].C` -> `A`).
+function topLevelProperty(path: string): string {
+  return pathSegments(path)[0] ?? path;
+}
+
+// #2004: `path` is strictly below `ancestor` in the finding-path grammar (`A.B`, `A[id]`).
+function isPathUnder(path: string, ancestor: string): boolean {
+  return path.startsWith(`${ancestor}.`) || path.startsWith(`${ancestor}[`);
+}
+
+// #2004: an OWN entry of a plain-object map keyed by a logicalId / resource type. A
+// logicalId such as `constructor` or `toString` must not read an inherited prototype member.
+function ownEntry<T>(map: Readonly<Record<string, T>> | undefined, key: string): T | undefined {
+  return map !== undefined && Object.hasOwn(map, key) ? map[key] : undefined;
+}
+
+/**
+ * #2004: build the `schemaProperties` stamp (per TYPE) and its per-RESOURCE
+ * `schemaPropertiesPending` exception for this record run.
+ *
+ * Stamp: for a type whose schema was fetched this run (`current`), the previous stamp UNION
+ * the current names — a name never leaves the stamp while the type stays in the template, so
+ * a property that briefly drops out of a schema and comes back is not "new" again. With no
+ * previous stamp for the type (an old baseline, or a type new to the stack) the current list
+ * is stamped as is. A type NOT fetched this run (DescribeType failed) keeps its previous
+ * stamp, so a transient failure never drops it.
+ *
+ * Pending: when a type's stamp gains a name, every resource of that type in the `complete`
+ * set being written records what this run did NOT capture there: the whole NAME only when
+ * the resource's OWN live model went unread (`opts.modelRead`; a child-scan gap on a read
+ * parent does not count), else exactly the uncaptured PATHS under it — a readGap's own path
+ * (never an ancestor) and each declined / ignored value. Without this, the untouched value
+ * would read as confirmed "appeared since record" drift on the next check. It is per RESOURCE
+ * and per PATH, so a correctly-read sibling resource, a recorded child (compared against its
+ * entry), a correctly-read sibling path and a child that appears later are all watched.
+ * A previously pending entry NEVER widens: it is kept as is while its property is absent from
+ * the current schema, the model went unread, or its own value (or a container of it) went
+ * uncaptured; otherwise it shrinks to the narrower uncaptured paths under it, so a record
+ * that captures the value (or reads it unset) clears it. Only complete resources carry
+ * pending entries: on any other one an entry-less value is unrecorded regardless.
+ *
+ * `opts.typeByLogical` is the template's logicalId -> type (prunes stamps of types and pending
+ * entries of resources that left the template; omitted, nothing is pruned and a resource's
+ * type comes from its findings). `opts.complete` is the completeResources list being
+ * written (omitted, every resource with a finding counts). Each field is omitted when empty,
+ * so old-shaped files stay byte-identical. Pure + exported for unit tests.
+ */
+export function buildSchemaProperties(
+  current: Record<string, string[]> | undefined,
+  findings: Finding[],
+  recorded: RecordedEntry[],
+  previous: BaselineFile | undefined,
+  opts: {
+    typeByLogical?: ReadonlyMap<string, string> | undefined;
+    complete?: Iterable<string> | undefined;
+    modelRead?: Iterable<string> | undefined;
+  } = {}
+): {
+  schemaProperties?: Record<string, string[]>;
+  schemaPropertiesPending?: Record<string, string[]>;
+} {
+  const prev = previous?.schemaProperties ?? {};
+  const prevPending = previous?.schemaPropertiesPending ?? {};
+  const typeByLogical = new Map<string, string>(opts.typeByLogical ?? []);
+  if (opts.typeByLogical === undefined)
+    for (const f of findings)
+      if (!typeByLogical.has(f.logicalId)) typeByLogical.set(f.logicalId, f.resourceType);
+  const templateTypes =
+    opts.typeByLogical === undefined ? undefined : new Set(opts.typeByLogical.values());
+  const inTemplate = (type: string): boolean =>
+    templateTypes === undefined || templateTypes.has(type);
+  const stamp: Record<string, string[]> = {};
+  for (const [type, names] of Object.entries(prev))
+    if (!ownEntry(current, type) && inTemplate(type)) stamp[type] = [...names];
+  for (const [type, names] of Object.entries(current ?? {}))
+    stamp[type] = [...new Set([...(ownEntry(prev, type) ?? []), ...names])].sort();
+
+  // Per logicalId: `whole` = its own live model was not read at all; `gaps` = exact paths
+  // of a readGap (unread at that path only, never its ancestors); `uncaptured` = exact paths
+  // of live values not in `recorded` (declined / ignored).
+  const recordedKeys = new Set(recorded.map(recordedKey));
+  const modelRead = opts.modelRead === undefined ? undefined : new Set(opts.modelRead);
+  const whole = new Set<string>();
+  const gaps = new Map<string, Set<string>>();
+  const uncaptured = new Map<string, Set<string>>();
+  const add = (m: Map<string, Set<string>>, logicalId: string, v: string): void => {
+    const set = m.get(logicalId) ?? new Set<string>();
+    set.add(v);
+    m.set(logicalId, set);
+  };
+  for (const f of findings) {
+    if (f.tier === 'readGap' && f.path === '') whole.add(f.logicalId);
+    else if (f.tier === 'readGap' && !f.writeOnly && !f.compareOnly) add(gaps, f.logicalId, f.path);
+    // Without the read set, infer a whole-model miss from the findings. A skipped finding
+    // can also be a child-scan gap on a read parent, which only the read set tells apart.
+    if (
+      modelRead === undefined &&
+      (f.tier === 'skipped' || f.tier === 'deleted' || f.modelReadFailed === true)
+    )
+      whole.add(f.logicalId);
+    const undeclaredSide =
+      f.tier === 'undeclared' || (f.tier === 'ignored' && f.ignoredFrom === 'undeclared');
+    if (undeclaredSide && !recordedKeys.has(recordedKey(f))) add(uncaptured, f.logicalId, f.path);
+  }
+  const pending: Record<string, string[]> = {};
+  const complete = opts.complete === undefined ? [...typeByLogical.keys()] : [...opts.complete];
+  for (const logicalId of complete) {
+    const type = typeByLogical.get(logicalId);
+    if (type === undefined) continue;
+    const before = ownEntry(prevPending, logicalId) ?? [];
+    const cur = ownEntry(current, type);
+    if (!cur) {
+      // schema not fetched this run: nothing was re-decided, keep what was pending
+      if (before.length > 0 && inTemplate(type)) pending[logicalId] = [...before];
+      continue;
+    }
+    const prevStamp = ownEntry(prev, type);
+    if (prevStamp === undefined) continue; // first stamp for the type: today's semantics
+    const inCurrent = new Set(cur);
+    const known = new Set(prevStamp);
+    const unreadModel =
+      whole.has(logicalId) || (modelRead !== undefined && !modelRead.has(logicalId));
+    // the exact paths this run left uncaptured on this resource (unread or not recorded)
+    const missed = [...(gaps.get(logicalId) ?? []), ...(uncaptured.get(logicalId) ?? [])];
+    const keep = new Set<string>();
+    // A name the stamp gains this run: the whole name only when the resource's own model
+    // went unread, else exactly the missed paths under it (a recorded, unset or correctly
+    // read child is watched as usual).
+    for (const name of cur) {
+      if (known.has(name)) continue;
+      if (unreadModel) keep.add(name);
+      else for (const m of missed) if (topLevelProperty(m) === name) keep.add(m);
+    }
+    // A previously pending entry NEVER widens: it stays as is while its property is absent
+    // from the current schema, the model went unread, or its own value (or a container of
+    // it) went uncaptured; otherwise only the narrower missed paths under it survive.
+    for (const e of before) {
+      if (!inCurrent.has(topLevelProperty(e)) || unreadModel) {
+        keep.add(e);
+        continue;
+      }
+      for (const m of missed) {
+        if (m === e || isPathUnder(e, m)) keep.add(e);
+        else if (isPathUnder(m, e)) keep.add(m);
+      }
+    }
+    const sorted = [...keep].sort();
+    const minimal = sorted.filter((e) => !sorted.some((o) => o !== e && isPathUnder(e, o)));
+    if (minimal.length > 0) pending[logicalId] = minimal;
+  }
+  return {
+    ...(Object.keys(stamp).length > 0 && { schemaProperties: stamp }),
+    ...(Object.keys(pending).length > 0 && { schemaPropertiesPending: pending }),
+  };
 }
 
 /**
@@ -1465,6 +1708,14 @@ export interface ApplyBaselineOptions {
   // surfaced as "baseline value removed since record". Optional: when omitted, the
   // absent-from-template check is skipped (today's behavior).
   allLogicalIds?: Set<string> | string[];
+  // #2004: resourceType -> top-level property names of the registry schema fetched THIS run
+  // (Desired's `schemaPropertiesByType`). With the baseline's `schemaProperties` stamp, it
+  // tells a property AWS added to the schema after the record (in the current schema, not
+  // in the stamp) from an out-of-band appearance. Both sides are required: a key in
+  // NEITHER is a cdkrd-synthesized or SDK-override reader key that no schema change
+  // explains, so it keeps today's "appeared since record" drift. Optional: when omitted,
+  // nothing is re-routed (today's behavior).
+  currentSchemaProperties?: Record<string, readonly string[]> | undefined;
   warn?: (s: string) => void; // stderr note channel for the promotion case
 }
 
@@ -1609,6 +1860,33 @@ function declaredPathIsPromoted(
   return true; // the full path resolved in the declared model
 }
 
+export const NEW_SCHEMA_PROPERTY_NOTE =
+  'new schema property, not yet recorded (AWS added it to the resource schema; review and record)';
+
+/**
+ * #2004: whether an entry-less undeclared value on a complete resource belongs to a property
+ * AWS added to the type's registry schema after the record: the baseline stamped the type's
+ * schema, the finding's top-level property is NOT in that stamp, and it IS in the schema
+ * fetched this run. Any missing input (old baseline, unstamped type, no current schema) is
+ * `false`, which keeps today's "appeared since record" drift.
+ */
+function isNewSchemaProperty(
+  f: Finding,
+  baseline: BaselineFile,
+  current: Record<string, readonly string[]> | undefined
+): boolean {
+  const stamped = ownEntry(baseline.schemaProperties, f.resourceType);
+  const now = ownEntry(current, f.resourceType);
+  if (stamped === undefined || now === undefined) return false;
+  const prop = topLevelProperty(f.path);
+  if (!now.includes(prop)) return false;
+  if (!stamped.includes(prop)) return true;
+  // a value the stamp gained while THIS resource's value there went uncaptured (per resource,
+  // per path: a recorded or since-unset child of the same property is watched as usual)
+  const pending = ownEntry(baseline.schemaPropertiesPending, f.logicalId) ?? [];
+  return pending.some((e) => f.path === e || isPathUnder(f.path, e));
+}
+
 /**
  * Reconcile undeclared findings against the recorded baseline (per ENTRY, R62):
  *  - an undeclared finding matching an recorded entry (same value) is suppressed;
@@ -1618,6 +1896,9 @@ function declaredPathIsPromoted(
  *    (`completeResources`) — the value APPEARED since record; on any other
  *    resource the user never decided on it, so it is tagged `unrecorded` (an
  *    inventory item, not drift — excluded from the verdict/exit downstream);
+ *    #2004: on a complete resource, a value whose top-level property AWS added to the
+ *    registry schema after the record (absent from `schemaProperties`, present in
+ *    `opts.currentSchemaProperties`) is also `unrecorded`, flagged `newSchemaProperty`;
  *  - with NO baseline at all, every undeclared finding is unrecorded;
  *  - an recorded entry with NO corresponding current undeclared value is reported as
  *    a removal (drift in the other direction — something recorded disappeared),
@@ -1864,6 +2145,19 @@ export function applyBaseline(
       // REPLACED resource's completeness belongs to the OLD physical resource, so an
       // undeclared value on the new one is NOT "appeared since record" — fall through to
       // unrecorded (the user never recorded the replacement).
+      if (isNewSchemaProperty(f, baseline, opts.currentSchemaProperties)) {
+        // #2004: AWS added this property to the type's registry schema AFTER the record and
+        // Cloud Control began returning it — the value was always in effect and only became
+        // readable, so it is inventory to review, not an out-of-band change. The next record
+        // writes its entry and advances the stamp, after which a change is drift as usual.
+        kept.push({
+          ...f,
+          unrecorded: true,
+          newSchemaProperty: true,
+          note: f.note ? `${f.note}; ${NEW_SCHEMA_PROPERTY_NOTE}` : NEW_SCHEMA_PROPERTY_NOTE,
+        });
+        continue;
+      }
       kept.push({
         ...f,
         note: f.note ? `${f.note}; appeared since record` : 'appeared since record',

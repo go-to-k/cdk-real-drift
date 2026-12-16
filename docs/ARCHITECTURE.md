@@ -960,7 +960,9 @@ replace it — lives in [why-a-baseline-file.md](why-a-baseline-file.md).
   "recordedSourceFingerprints":
     { "<logicalId>::<path>": "<declared-source hash>", ... },
   "observedDefaults": [ { "logicalId", "resourceType", "path" }, ... ],
-  "enumeratedParents": [ { "logicalId", "resourceType" }, ... ] }
+  "enumeratedParents": [ { "logicalId", "resourceType" }, ... ],
+  "schemaProperties": { "<resourceType>": [ "<top-level schema property>", ... ] },
+  "schemaPropertiesPending": { "<logicalId>": [ "<property or value path not yet captured>" ] } }
 ```
 
 `observedDefaults` (additive, optional — #1637) records the CURATED top-level paths
@@ -1021,6 +1023,43 @@ across re-records (declining a newly-appeared value keeps it drift instead of
 demoting it back to unrecorded). A schema-v1 file (no `completeResources`) still
 loads — nothing is complete, so appeared-since-record values read as unrecorded
 until the next `record` upgrades the file (a stderr note says so).
+
+**New schema properties (#2004).** AWS adds properties to a type's CloudFormation
+registry schema over time, region by region, and Cloud Control then returns them
+with their server-side value — a value that was always in effect and only became
+READABLE. On a complete resource that would read as "appeared since record" on every
+baseline at once. So `record` stamps `schemaProperties`: per resource type, the
+top-level property names of the registry schema it fetched that run, unioned with the
+previous stamp (a name never leaves while the type stays in the template, so a
+property that briefly drops out of a schema is not "new" when it returns). It is
+additive and optional; never the EMPTY DescribeType-failure fallback nor a missing
+`Schema` body; a type not fetched keeps its previous stamp; types that left the
+template are pruned. `applyBaseline` takes the schema fetched THIS run as
+`currentSchemaProperties`; an entry-less value on a complete resource whose top-level
+property is absent from the stamp but present in the current schema is tagged
+`unrecorded` + `newSchemaProperty` with the note `new schema property, not yet recorded`
+— inventory, not `--fail` drift. A key in NEITHER schema (a cdkrd-synthesized or
+SDK-override reader key) keeps the confirmed drift, so override types need no
+special case. The stamp always advances; the exception is per RESOURCE
+(`schemaPropertiesPending`, logicalId -> property names or value paths): when the
+stamp gains a name, a complete resource keeps the whole NAME pending only if its OWN
+live model went unread this run (no physical id / deleted / not readable / schema
+unavailable, or a whole-resource readGap; a child-scan gap on a read parent does not
+count), else exactly the PATHS that went uncaptured under it — a readGap's own path
+(never its ancestor) and each declined value. Those values stay inventory; a
+correctly-read sibling of the same type, a recorded child of the property (compared
+against its entry), a correctly-read sibling path and a child that appears later are
+watched as usual. A pending entry never widens: it is kept as is while its property is
+absent from the current schema, the model went unread, or its own value (or a
+container of it) went uncaptured, and otherwise shrinks to the narrower uncaptured
+paths under it, so a record that captures the value (or reads it unset) clears it. An
+IGNORED never-recorded value does not create a pending entry that matters: the existing
+#1078 rule takes its whole resource out of `completeResources`, so every entry-less
+value on that resource is `unrecorded` anyway. Map lookups use own keys only, so a
+logicalId like `constructor` is safe. Nested additions under an existing property are out of scope (the
+stamp is top-level only), as are the `added`-tier and `observedDefaults` mechanisms
+(neither keys on a schema property). An old baseline or an unstamped type keeps the
+pre-#2004 behavior.
 
 `accountId` is in the **filename**, not just a field (R21): the same stack name
 deployed to dev + prod (the very common `env: { account: PERSONAL || SHARED }` CDK

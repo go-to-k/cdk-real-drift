@@ -103,7 +103,7 @@ const tierTag = (f: Finding): string =>
     ? 'CFn-declared'
     : f.tier === 'added'
       ? `added resource · live-only${f.unrecorded ? ' · unrecorded' : ''}`
-      : `CFn-undeclared · live-only${f.unrecorded ? ' · unrecorded' : ''}`;
+      : `CFn-undeclared · live-only${f.unrecorded ? ' · unrecorded' : ''}${f.newSchemaProperty ? ' · new schema property' : ''}`;
 
 // Show `attributeKey` (e.g. `LoadBalancerAttributes[idle_timeout.timeout_seconds]`)
 // so ELB attribute-bag rows are distinguishable in the picker — without it the bag's
@@ -186,12 +186,14 @@ async function chooseScope(
 // constructPath are what a synthesized "baseline value removed since record" finding
 // needs (physicalId so a later in-menu revert can act on it, constructPath so an
 // ignore rule matches); shared so every re-reconciliation here matches stack-actions.
-const baselineOpts = (p: ResolveParams): ApplyBaselineOptions => ({
+export const baselineOpts = (p: Pick<ResolveParams, 'desired'>): ApplyBaselineOptions => ({
   declaredByLogical: declaredKeysByLogical(p.desired.resources),
   constructPathByLogical: constructPathsByLogical(p.desired.resources),
   physicalIdByLogical: physicalIdsByLogical(p.desired.resources),
   // #675: fold recorded entries whose resource was removed from the template.
   allLogicalIds: p.desired.resources.map((r) => r.logicalId),
+  // #2004: a property AWS added to the schema after the record stays inventory.
+  currentSchemaProperties: p.desired.schemaPropertiesByType,
 });
 
 /**
@@ -310,7 +312,10 @@ export function resolveMenuMessage(
   region: string,
   code: number,
   establishOnly = false,
-  prefix = ''
+  prefix = '',
+  // #2004: why the remaining potential drift is unrecorded — with a baseline present,
+  // "no baseline yet" would contradict the report.
+  unrecordedReason: UnrecordedMenuReason = 'no-baseline'
 ): string {
   // Name the region the same way the report header does (#947): after #899 exact-name
   // selection iterates every same-named region instance, so a bare stackName here is
@@ -318,9 +323,31 @@ export function resolveMenuMessage(
   const label = stackLabel(stackName, region);
   if (establishOnly)
     return `${prefix}${label}: no .cdkrd baseline yet — record the current state as your baseline?`;
-  return code === 1
-    ? `${prefix}${label}: drift found — what do you want to do?`
-    : `${prefix}${label}: potential drift found (live-only, no baseline yet) — what do you want to do?`;
+  if (code === 1) return `${prefix}${label}: drift found — what do you want to do?`;
+  const why =
+    unrecordedReason === 'new-schema'
+      ? 'properties AWS added to the resource schema, not yet recorded'
+      : unrecordedReason === 'not-in-baseline'
+        ? 'live-only, not in your baseline'
+        : 'live-only, no baseline yet';
+  return `${prefix}${label}: potential drift found (${why}) — what do you want to do?`;
+}
+
+export type UnrecordedMenuReason = 'no-baseline' | 'not-in-baseline' | 'new-schema';
+
+/** #2004: why the unrecorded findings are unrecorded, for the top menu. No baseline →
+ *  'no-baseline'; a baseline where every unrecorded value is a property AWS added to the
+ *  registry schema → 'new-schema'; any other mix with a baseline → 'not-in-baseline'.
+ *  Pure + exported. */
+export function unrecordedMenuReason(
+  baseline: unknown,
+  findings: readonly Finding[]
+): UnrecordedMenuReason {
+  if (baseline === undefined) return 'no-baseline';
+  const unrecorded = findings.filter((f) => f.unrecorded === true);
+  return unrecorded.length > 0 && unrecorded.every((f) => f.newSchemaProperty === true)
+    ? 'new-schema'
+    : 'not-in-baseline';
 }
 
 export async function resolveInteractively(p: ResolveParams): Promise<number> {
@@ -371,7 +398,8 @@ export async function resolveInteractively(p: ResolveParams): Promise<number> {
         p.region,
         code,
         establishOnly,
-        p.positionPrefix ?? ''
+        p.positionPrefix ?? '',
+        unrecordedMenuReason(baseline, reconciled)
       ),
       options,
       initialValue: 'nothing',
