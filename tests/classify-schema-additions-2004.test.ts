@@ -1,8 +1,8 @@
 // #2004 — AWS added two properties to registry schemas that Cloud Control now returns at their
 // AWS default on every existing resource, so a clean deploy (and every baseline) surfaced them:
-//   AWS::IAM::Role.MaxSigninSessionDuration = 3600 (the 1-hour minimum, unset roles read it)
-//   AWS::RDS::DBCluster.EnableVPCNetworking = true (every cluster in a VPC)
-// Both are tier-1 KNOWN_DEFAULTS pins: the default folds, any change away from it surfaces.
+//   AWS::IAM::Role.MaxSigninSessionDuration — follows the live MaxSessionDuration while unset
+//   AWS::RDS::DBCluster.EnableVPCNetworking — true, except an express-configuration cluster
+// Both are derived (tier-2) defaults: the default folds, any change away from it surfaces.
 import { describe, expect, it } from 'vite-plus/test';
 import { classifyResource } from '../src/diff/classify.js';
 import type { Finding, SchemaInfo } from '../src/types.js';
