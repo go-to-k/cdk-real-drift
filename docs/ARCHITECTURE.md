@@ -1097,7 +1097,9 @@ pre-#2004 behavior.
 record left uncaptured. The key is still accepted (validated) on load, and an entry-less
 value at an entry's exact path or below it stays new-schema inventory, so an old baseline
 does not turn red; a `*` step is never honoured. It is never written: the next `record`
-records those values and drops the key.
+records those values and drops the key. That record drops it even for a resource whose
+model it could not read, so such a value surfaces as "appeared since record" on the
+following check (the same accepted cost as an unread model above).
 
 **Nested schema paths.** AWS also adds sub-properties under an EXISTING property
 (Aurora `ServerlessV2ScalingConfiguration.SecondsUntilAutoPause`). `record` therefore
