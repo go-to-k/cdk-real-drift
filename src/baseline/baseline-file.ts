@@ -38,6 +38,7 @@ import {
   stableValueHash,
 } from '../report/redact.js';
 import type { ArrayDelta, Finding } from '../types.js';
+import { SCHEMA_PATH_BOUNDARY } from '../schema/schema-strip.js';
 
 export interface RecordedEntry {
   logicalId: string;
@@ -152,7 +153,8 @@ export interface BaselineFile {
   // record captures the value (or reads the resource with the property unset). Optional.
   schemaPropertiesPending?: Record<string, string[]>;
   // #2004: resourceType -> the NESTED property paths of the registry schema the record ran
-  // against (depth >= 2, dotted, `*` for an array item; SchemaInfo.propertyPaths). The
+  // against (depth >= 2, dotted, `*` for an array item, `<path>.**` boundary markers;
+  // SchemaInfo.propertyPaths). The
   // nested twin of `schemaProperties`: a live-only value with no entry on a complete resource
   // whose ancestor-or-self schema path is NOT in this list but IS in the current schema is a
   // sub-property AWS added under an existing property — inventory, not drift. Same union /
@@ -893,14 +895,26 @@ function topLevelProperty(path: string): string {
   return pathSegments(path)[0] ?? path;
 }
 
+// #2004: a path split into its steps, keeping an array element / identity step as its raw
+// `[<id>]` token (`A.B[x].C` -> ['A', 'B', '[x]', 'C']). A schema path's `*` is a plain step.
+function pathTokens(path: string): string[] {
+  return [...path.matchAll(/\[[^\]]*\]|[^.[\]]+/g)].map((m) => m[0]);
+}
+
+// #2004: tokens back to a path (`[<id>]` appended, a name after a `.`).
+function joinTokens(tokens: readonly string[]): string {
+  let out = '';
+  for (const t of tokens) out += out === '' || t.startsWith('[') ? t : `.${t}`;
+  return out;
+}
+
 // #2004: a finding path in the registry-schema path grammar: object steps joined by `.`, an
 // array element or identity-keyed step (`[0]`, `[Key=x]`) as `*` (`A.B[x].C` -> `A.B.*.C`),
 // the same convention as SchemaInfo.propertyPaths / readOnlyPaths.
 export function toSchemaPath(path: string): string {
-  const segs: string[] = [];
-  for (const m of path.matchAll(/\[[^\]]*\]|[^.[\]]+/g))
-    segs.push(m[0].startsWith('[') ? '*' : m[0]);
-  return segs.join('.');
+  return pathTokens(path)
+    .map((t) => (t.startsWith('[') ? '*' : t))
+    .join('.');
 }
 
 // #2004: the ancestor-or-self prefixes of a dotted schema path, shortest first (`A.B.C` ->
@@ -916,27 +930,37 @@ function schemaPathPrefixes(schemaPath: string): string[] {
   return out;
 }
 
-// #2004: a pending entry is a value path (`P[x].A`) or, for a nested schema path gained while
-// the resource's model went unread, a schema path with `*` segments (`P.*.A`). Whether the
-// value at `path` is the entry or under it.
+// #2004: one pending-entry step against one value step: equal, or the entry's `*` against
+// any element step `[<id>]`.
+function stepMatches(entryStep: string, valueStep: string): boolean {
+  return entryStep === valueStep || (entryStep === '*' && valueStep.startsWith('['));
+}
+
+// #2004: the value at `path` is the pending `entry` or under it. An entry is a value path
+// (`P[x].A`) or carries `*` steps (`P.*.A`, a nested schema path gained while the model went
+// unread), which match any element.
+function coversTokens(entry: readonly string[], path: readonly string[]): boolean {
+  if (entry.length > path.length) return false;
+  for (let i = 0; i < entry.length; i++) if (!stepMatches(entry[i]!, path[i]!)) return false;
+  return true;
+}
 function pendingCovers(entry: string, path: string): boolean {
-  if (path === entry || isPathUnder(path, entry)) return true;
-  if (!entry.includes('*')) return false;
-  const sp = toSchemaPath(path);
-  return sp === entry || sp.startsWith(`${entry}.`);
+  return coversTokens(pathTokens(entry), pathTokens(path));
 }
 
-// #2004: whether the uncaptured value path `m` is the pending entry `e` or a container of it.
-// A schema-path entry (`P.*.A`) is kept whole only under a STRICT container (`P[x]`); a value
-// at the entry's own schema path (`P[x].A`) narrows it instead (pendingCovers(e, m)).
-function missedContainsEntry(m: string, e: string): boolean {
-  if (e === m || isPathUnder(e, m)) return true;
-  return e.includes('*') && e.startsWith(`${toSchemaPath(m)}.`);
+// #2004: when the uncaptured value `m` is a STRICT container of `entry` (`P[x]` over `P.*.A`
+// or `P[x].A`), the entry narrowed to m's element identity (`P[x].A`); else undefined. A
+// pending entry thus never covers a sibling element the record did capture.
+function narrowUnder(m: string, entry: string): string | undefined {
+  const mt = pathTokens(m);
+  const et = pathTokens(entry);
+  if (mt.length >= et.length || !coversTokens(et.slice(0, mt.length), mt)) return undefined;
+  return joinTokens([...mt, ...et.slice(mt.length)]);
 }
 
-// #2004: `path` is strictly below `ancestor` in the finding-path grammar (`A.B`, `A[id]`).
-function isPathUnder(path: string, ancestor: string): boolean {
-  return path.startsWith(`${ancestor}.`) || path.startsWith(`${ancestor}[`);
+// #2004: a `<path>.**` boundary marker in a nested-path list (SCHEMA_PATH_BOUNDARY).
+function isBoundary(p: string): boolean {
+  return p.endsWith(`.${SCHEMA_PATH_BOUNDARY}`);
 }
 
 // #2004: an OWN entry of a plain-object map keyed by a logicalId / resource type. A
@@ -1043,22 +1067,60 @@ export function buildSchemaProperties(
       f.tier === 'undeclared' || (f.tier === 'ignored' && f.ignoredFrom === 'undeclared');
     if (undeclaredSide && !recordedKeys.has(recordedKey(f))) add(uncaptured, f.logicalId, f.path);
   }
+  // Per TYPE, built once: the current names, the previous stamp, the names it gains, and
+  // the nested paths it gains (boundary markers excluded) plus the nested paths that LEFT the
+  // current schema (in the union stamp, absent now).
+  type TypeView = {
+    inCurrent: Set<string>;
+    gainedNames: Set<string>;
+    gainedPaths: Set<string>;
+    leftPaths: Set<string>;
+  };
+  const views = new Map<string, TypeView | undefined>();
+  const viewFor = (type: string): TypeView | undefined => {
+    if (views.has(type)) return views.get(type);
+    const cur = ownEntry(current, type);
+    const prevStamp = ownEntry(prev, type);
+    let view: TypeView | undefined;
+    if (cur && prevStamp) {
+      const known = new Set(prevStamp);
+      const curPaths = ownEntry(opts.currentPaths, type);
+      const prevPathStamp = ownEntry(prevPaths, type);
+      const gainedPaths = new Set<string>();
+      const leftPaths = new Set<string>();
+      // A type without a previous nested stamp (a baseline from before nested stamps) gains
+      // nothing: its nested values were drift.
+      if (curPaths && prevPathStamp) {
+        const curSet = new Set(curPaths);
+        const knownPaths = new Set(prevPathStamp);
+        for (const p of curPaths)
+          if (!knownPaths.has(p) && !isBoundary(p) && known.has(topLevelProperty(p)))
+            gainedPaths.add(p);
+        for (const p of prevPathStamp) if (!curSet.has(p) && !isBoundary(p)) leftPaths.add(p);
+      }
+      view = {
+        inCurrent: new Set(cur),
+        gainedNames: new Set(cur.filter((name) => !known.has(name))),
+        gainedPaths,
+        leftPaths,
+      };
+    }
+    views.set(type, view);
+    return view;
+  };
   const pending: Record<string, string[]> = {};
   const complete = opts.complete === undefined ? [...typeByLogical.keys()] : [...opts.complete];
   for (const logicalId of complete) {
     const type = typeByLogical.get(logicalId);
     if (type === undefined) continue;
     const before = ownEntry(prevPending, logicalId) ?? [];
-    const cur = ownEntry(current, type);
-    if (!cur) {
+    if (!ownEntry(current, type)) {
       // schema not fetched this run: nothing was re-decided, keep what was pending
       if (before.length > 0 && inTemplate(type)) pending[logicalId] = [...before];
       continue;
     }
-    const prevStamp = ownEntry(prev, type);
-    if (prevStamp === undefined) continue; // first stamp for the type: today's semantics
-    const inCurrent = new Set(cur);
-    const known = new Set(prevStamp);
+    const view = viewFor(type);
+    if (view === undefined) continue; // first stamp for the type: today's semantics
     const unreadModel =
       whole.has(logicalId) || (modelRead !== undefined && !modelRead.has(logicalId));
     // the exact paths this run left uncaptured on this resource (unread or not recorded)
@@ -1067,42 +1129,58 @@ export function buildSchemaProperties(
     // A name the stamp gains this run: the whole name only when the resource's own model
     // went unread, else exactly the missed paths under it (a recorded, unset or correctly
     // read child is watched as usual).
-    const gainedNames = new Set(cur.filter((name) => !known.has(name)));
-    if (unreadModel) for (const name of gainedNames) keep.add(name);
-    else for (const m of missed) if (gainedNames.has(topLevelProperty(m))) keep.add(m);
+    if (unreadModel) for (const name of view.gainedNames) keep.add(name);
+    else for (const m of missed) if (view.gainedNames.has(topLevelProperty(m))) keep.add(m);
     // A NESTED path the nested stamp gains under an already-stamped name: the same rule —
-    // the schema path itself when the model went unread (a `*` segment matches any element),
-    // else exactly the missed values at or under it. A type without a previous nested stamp
-    // (a baseline from before nested stamps) gains nothing: its nested values were drift.
-    const curPaths = ownEntry(opts.currentPaths, type);
-    const prevPathStamp = ownEntry(prevPaths, type);
-    if (curPaths && prevPathStamp) {
-      const knownPaths = new Set(prevPathStamp);
-      const gainedPaths = new Set(
-        curPaths.filter((p) => !knownPaths.has(p) && known.has(topLevelProperty(p)))
-      );
-      if (gainedPaths.size > 0) {
-        if (unreadModel) for (const p of gainedPaths) keep.add(p);
-        else
-          for (const m of missed)
-            if (schemaPathPrefixes(toSchemaPath(m)).some((p) => gainedPaths.has(p))) keep.add(m);
-      }
+    // the schema path itself when the model went unread (a `*` step matches any element),
+    // else each missed value at or under it, and, for a missed CONTAINER of it (a declined
+    // or read-gapped `P[x]` over a gained `P.*.A`), the gained path narrowed to that element.
+    if (view.gainedPaths.size > 0) {
+      if (unreadModel) for (const p of view.gainedPaths) keep.add(p);
+      else
+        for (const m of missed) {
+          const sm = toSchemaPath(m);
+          if (schemaPathPrefixes(sm).some((p) => view.gainedPaths.has(p))) {
+            keep.add(m);
+            continue;
+          }
+          for (const g of view.gainedPaths) {
+            if (!g.startsWith(`${sm}.`)) continue;
+            const narrowed = narrowUnder(m, g);
+            if (narrowed !== undefined) keep.add(narrowed);
+          }
+        }
     }
-    // A previously pending entry NEVER widens: it stays as is while its property is absent
-    // from the current schema, the model went unread, or its own value (or a container of
-    // it) went uncaptured; otherwise only the narrower missed paths under it survive.
+    // A previously pending entry NEVER widens: it stays as is while its property (or the
+    // nested schema path it sits under) is absent from the current schema, or the model went
+    // unread; otherwise it is kept while its own value went uncaptured, narrowed to the
+    // element of an uncaptured container of it, and replaced by the narrower missed paths
+    // under it — so a record that captures the value (or reads it unset) clears it.
     for (const e of before) {
-      if (!inCurrent.has(topLevelProperty(e)) || unreadModel) {
+      const leftSchema =
+        !view.inCurrent.has(topLevelProperty(e)) ||
+        schemaPathPrefixes(toSchemaPath(e)).some((p) => view.leftPaths.has(p));
+      if (leftSchema || unreadModel) {
         keep.add(e);
         continue;
       }
       for (const m of missed) {
-        if (missedContainsEntry(m, e)) keep.add(e);
-        else if (pendingCovers(e, m)) keep.add(m);
+        if (pendingCovers(e, m)) keep.add(m);
+        else {
+          const narrowed = narrowUnder(m, e);
+          if (narrowed !== undefined) keep.add(narrowed);
+        }
       }
     }
-    const sorted = [...keep].sort();
-    const minimal = sorted.filter((e) => !sorted.some((o) => o !== e && isPathUnder(e, o)));
+    // drop an entry another kept entry covers: literal ancestors by prefix probe, plus the few
+    // `*` entries by token match (no all-pairs scan on a resource with many pending values)
+    const patterns = [...keep].filter((e) => pathTokens(e).includes('*'));
+    const coveredByOther = (e: string): boolean => {
+      for (let i = 0; i < e.length; i++)
+        if ((e[i] === '.' || e[i] === '[') && keep.has(e.slice(0, i))) return true;
+      return patterns.some((o) => o !== e && pendingCovers(o, e));
+    };
+    const minimal = [...keep].sort().filter((e) => !coveredByOther(e));
     if (minimal.length > 0) pending[logicalId] = minimal;
   }
   return {
@@ -1995,15 +2073,31 @@ function newSchemaPropertyTest(
     }
     return t;
   };
-  const byLogical = new Map<string, Set<string>>();
-  const pendingSet = (logicalId: string): Set<string> => {
-    let p = byLogical.get(logicalId);
-    if (!p) {
-      p = new Set(ownEntry(baseline.schemaPropertiesPending, logicalId) ?? []);
-      byLogical.set(logicalId, p);
+  // per logicalId: its pending VALUE paths as a Set (a finding probes its own prefixes), and
+  // the few entries carrying a `*` step indexed by their schema path
+  type PendingIndex = { literal: Set<string>; patterns: Map<string, string[][]> };
+  const byLogical = new Map<string, PendingIndex>();
+  const pendingIndex = (logicalId: string): PendingIndex => {
+    let idx = byLogical.get(logicalId);
+    if (!idx) {
+      idx = { literal: new Set(), patterns: new Map() };
+      for (const e of ownEntry(baseline.schemaPropertiesPending, logicalId) ?? []) {
+        const tokens = pathTokens(e);
+        if (!tokens.includes('*')) {
+          idx.literal.add(e);
+          continue;
+        }
+        const sp = toSchemaPath(e);
+        const list = idx.patterns.get(sp) ?? [];
+        list.push(tokens);
+        idx.patterns.set(sp, list);
+      }
+      byLogical.set(logicalId, idx);
     }
-    return p;
+    return idx;
   };
+  const boundary = (s: Set<string> | undefined, p: string): boolean =>
+    s !== undefined && s.has(`${p}.${SCHEMA_PATH_BOUNDARY}`);
   return (f) => {
     const t = typeSets(f.resourceType);
     if (t.stamped === undefined || t.now === undefined) return false;
@@ -2012,20 +2106,30 @@ function newSchemaPropertyTest(
     const prop = prefixes[0]!;
     if (!t.now.has(prop)) return false;
     if (!t.stamped.has(prop)) return true;
-    if (t.stampedPaths !== undefined && t.nowPaths !== undefined)
-      for (let i = 1; i < prefixes.length; i++)
-        if (t.nowPaths.has(prefixes[i]!) && !t.stampedPaths.has(prefixes[i]!)) return true;
+    // nested: stop at a boundary (a free-form map in any branch, or an unexpanded recursive
+    // $ref) in EITHER schema — nothing below what a schema fully knows is new. A key the
+    // classifier marked free-form is user data, never a schema path.
+    if (t.stampedPaths !== undefined && t.nowPaths !== undefined && f.freeFormKey !== true)
+      for (let i = 0; i < prefixes.length; i++) {
+        const p = prefixes[i]!;
+        if (i > 0 && t.nowPaths.has(p) && !t.stampedPaths.has(p)) return true;
+        if (boundary(t.nowPaths, p) || boundary(t.stampedPaths, p)) break;
+      }
     // a value the stamp gained while THIS resource's value there went uncaptured (per resource,
     // per path: a recorded or since-unset child of the same property is watched as usual)
-    const pending = pendingSet(f.logicalId);
-    if (pending.size === 0) return false;
-    if (pending.has(f.path)) return true;
-    for (let i = 0; i < f.path.length; i++) {
-      const c = f.path[i];
-      if ((c === '.' || c === '[') && pending.has(f.path.slice(0, i))) return true;
+    const idx = pendingIndex(f.logicalId);
+    if (idx.literal.size > 0) {
+      if (idx.literal.has(f.path)) return true;
+      for (let i = 0; i < f.path.length; i++) {
+        const c = f.path[i];
+        if ((c === '.' || c === '[') && idx.literal.has(f.path.slice(0, i))) return true;
+      }
     }
-    // a schema-path entry (`P.*.A`) gained while the model went unread
-    return prefixes.some((p) => p.includes('*') && pending.has(p));
+    if (idx.patterns.size === 0) return false;
+    const tokens = pathTokens(f.path);
+    for (const p of prefixes)
+      for (const entry of idx.patterns.get(p) ?? []) if (coversTokens(entry, tokens)) return true;
+    return false;
   };
 }
 
@@ -2129,8 +2233,17 @@ export function applyBaseline(
   };
   // #793: match a recorded entry to a finding on logicalId + path AND resource type, so a
   // logicalId reused for a different type never matches old-type entries.
-  const entryMatches = (a: RecordedEntry, f: Finding): boolean =>
-    a.logicalId === f.logicalId && a.path === f.path && a.resourceType === f.resourceType;
+  // The recorded entry for a (logicalId, resourceType, path) — indexed once (the FIRST entry
+  // wins, as `recorded.find` did), so a large stack never scans `recorded` per finding.
+  const entryKey = (logicalId: string, resourceType: string, path: string): string =>
+    `${logicalId}\0${resourceType}\0${path}`;
+  const entryByKey = new Map<string, RecordedEntry>();
+  for (const a of recorded) {
+    const k = entryKey(a.logicalId, a.resourceType, a.path);
+    if (!entryByKey.has(k)) entryByKey.set(k, a);
+  }
+  const entryFor = (f: Finding): RecordedEntry | undefined =>
+    entryByKey.get(entryKey(f.logicalId, f.resourceType, f.path));
   for (const stamped of findings) {
     // #1958: the verifier's stamp is consumed here and never leaves applyBaseline (--json).
     // Unstamped findings pass through by identity.
@@ -2151,7 +2264,7 @@ export function applyBaseline(
     // is keyed per template resource, and an added child has a synthesized id that never
     // enters allLogicalIds) — the marker is its added-tier, per-PARENT sibling.
     if (f.tier === 'added') {
-      const entry = recorded.find((a) => entryMatches(a, f));
+      const entry = entryFor(f);
       // PR4: the full model could not be read this run — `actual` is only the identity
       // snippet, so we CANNOT decide changed-vs-unchanged. Never false-flag "changed": a
       // recorded resource is suppressed (it was verified before; re-checked next clean
@@ -2211,9 +2324,7 @@ export function applyBaseline(
     // The stale-source void treats the entry as absent exactly like the #674 replacement
     // void: the live `generated` hash then folds below (never "changed since record"). The
     // nudge note is emitted once from the recorded-entry loop at the bottom.
-    const matched = replacedLogical.has(f.logicalId)
-      ? undefined
-      : recorded.find((a) => entryMatches(a, f));
+    const matched = replacedLogical.has(f.logicalId) ? undefined : entryFor(f);
     const sourceRedeployVoided =
       matched !== undefined && sourceRedeployedVoid.has(recordedKey(matched));
     // #1958: the void alone cannot tell "legit redeploy" from "legit redeploy, THEN an
@@ -2551,12 +2662,7 @@ export function applyBaseline(
   );
   for (const o of baseline.observedDefaults ?? []) {
     if (currentPaths.has(`${o.logicalId}.${o.path}`)) continue; // value still present -> classify owns it
-    if (
-      recorded.some(
-        (a) => a.logicalId === o.logicalId && a.path === o.path && a.resourceType === o.resourceType
-      )
-    )
-      continue; // a recorded entry owns the path (its own removed-since-record loop covers it)
+    if (entryByKey.has(entryKey(o.logicalId, o.resourceType, o.path))) continue; // a recorded entry owns the path (its own removed-since-record loop covers it)
     if (skippedLogical.has(o.logicalId)) continue; // unread this run -> not "vanished"
     if (deletedLogical.has(o.logicalId)) continue; // whole resource gone -> `deleted` subsumes
     if (!readParentLogical.has(o.logicalId)) continue; // no POSITIVE read proof -> fail-safe silence

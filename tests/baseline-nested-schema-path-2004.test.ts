@@ -99,11 +99,21 @@ describe('#2004 nested: parseSchema propertyPaths', () => {
             properties: { A: {} },
             oneOf: [{ $ref: '#/definitions/Variant' }],
           },
+          Any: { anyOf: [{ type: 'object', properties: { FromAny: {} } }] },
+          All: {
+            allOf: [
+              { type: 'object', properties: { FromAll: {} } },
+              { allOf: [{ properties: { Nested: {} } }] },
+            ],
+          },
         },
       })
     );
-    expect(info.propertyNames).toEqual(['Flat', 'Obj', 'Rules']);
+    expect(info.propertyNames).toEqual(['All', 'Any', 'Flat', 'Obj', 'Rules']);
     expect(info.propertyPaths).toEqual([
+      'All.FromAll',
+      'All.Nested',
+      'Any.FromAny',
       'Obj.A',
       'Obj.FromVariant',
       'Rules.*.Action',
@@ -130,20 +140,44 @@ describe('#2004 nested: parseSchema propertyPaths', () => {
           },
           Params: { type: 'object', additionalProperties: { type: 'string' } },
           Tree: { $ref: '#/definitions/Node' },
+          // X2: one branch is a map, the other lists a fixed property
+          Mixed: {
+            oneOf: [
+              { type: 'object', properties: { Fixed: {} } },
+              { type: 'object', additionalProperties: { type: 'string' } },
+            ],
+          },
         },
       })
     );
-    expect(info.propertyPaths).toEqual(['Env.Variables', 'Tree.Child', 'Tree.Label']);
+    // a free-form map and an unexpanded recursive $ref end in a `.**` boundary marker
+    expect(info.propertyPaths).toEqual([
+      'Env.Variables',
+      'Env.Variables.**',
+      'Mixed.**',
+      'Mixed.Fixed',
+      'Params.**',
+      'Tree.Child',
+      'Tree.Child.**',
+      'Tree.Label',
+    ]);
   });
 
   it('a missing body is not a fetch; a schema above the cap is not nested-stamped', () => {
     expect(parseSchema('{}').propertyPaths).toBeUndefined();
-    const wide = Object.fromEntries(
-      Array.from({ length: MAX_STAMPED_NESTED_PATHS + 1 }, (_, i) => [`P${i}`, {}])
+    const schemaOf = (n: number): string =>
+      JSON.stringify({
+        properties: {
+          Big: {
+            type: 'object',
+            properties: Object.fromEntries(Array.from({ length: n }, (_, i) => [`P${i}`, {}])),
+          },
+        },
+      });
+    expect(parseSchema(schemaOf(MAX_STAMPED_NESTED_PATHS)).propertyPaths).toHaveLength(
+      MAX_STAMPED_NESTED_PATHS
     );
-    const over = parseSchema(
-      JSON.stringify({ properties: { Big: { type: 'object', properties: wide } } })
-    );
+    const over = parseSchema(schemaOf(MAX_STAMPED_NESTED_PATHS + 1));
     expect(over.propertyNames).toEqual(['Big']);
     expect(over.propertyPaths).toBeUndefined();
   });
@@ -197,6 +231,56 @@ describe('#2004 nested: applyBaseline', () => {
     expect(isNew(undeclared({ path: 'Rules[Key=x].Added' }))).toBe(true);
     expect(isNew(undeclared({ path: 'Rules[0].Added.Deep.Leaf' }))).toBe(true);
     expect(isDrift(undeclared({ path: 'Rules[Key=x].Name' }))).toBe(true);
+  });
+
+  it('X2: a map key equal to a fixed name of another branch is never new (boundary marker)', () => {
+    const top = [...TOP, 'Mixed'];
+    const b = baseline({ schemaProperties: { [CLUSTER]: top } });
+    const withMarker = {
+      currentSchemaProperties: { [CLUSTER]: top },
+      currentSchemaPropertyPaths: { [CLUSTER]: [...NEW_PATHS, 'Mixed.**', 'Mixed.Fixed'] },
+    };
+    expect(isDrift(undeclared({ path: 'Mixed.Fixed' }), b, withMarker)).toBe(true);
+    // without a marker it would be new; the classifier's free-form flag alone keeps it drift
+    const noMarker = {
+      currentSchemaProperties: { [CLUSTER]: top },
+      currentSchemaPropertyPaths: { [CLUSTER]: [...NEW_PATHS, 'Mixed.Fixed'] },
+    };
+    expect(isNew(undeclared({ path: 'Mixed.Fixed' }), b, noMarker)).toBe(true);
+    expect(isDrift(undeclared({ path: 'Mixed.Fixed', freeFormKey: true }), b, noMarker)).toBe(true);
+  });
+
+  it('X5: a recursion boundary in the stamp keeps a later inlined expansion from looking new', () => {
+    const top = [...TOP, 'Tree'];
+    const b = baseline({
+      schemaProperties: { [CLUSTER]: top },
+      schemaPropertyPaths: { [CLUSTER]: [...OLD_PATHS, 'Tree.Child', 'Tree.Child.**'] },
+    });
+    const opts = {
+      currentSchemaProperties: { [CLUSTER]: top },
+      currentSchemaPropertyPaths: { [CLUSTER]: [...NEW_PATHS, 'Tree.Child', 'Tree.Child.Label'] },
+    };
+    expect(isDrift(undeclared({ path: 'Tree.Child.Label' }), b, opts)).toBe(true);
+    expect(isNew(undeclared(), b, opts)).toBe(true); // a real addition elsewhere still is
+  });
+
+  it('T4: a NEW top-level name with nested paths under it is new via the top-level stamp', () => {
+    const opts = {
+      currentSchemaProperties: { [CLUSTER]: [...TOP, 'Brand'] },
+      currentSchemaPropertyPaths: { [CLUSTER]: [...NEW_PATHS, 'Brand.Sub'] },
+    };
+    expect(isNew(undeclared({ path: 'Brand.Sub' }), baseline(), opts)).toBe(true);
+  });
+
+  it('T1: a value strictly under a pending value path is new; a near-miss sibling is drift', () => {
+    const b = baseline({
+      schemaPropertyPaths: { [CLUSTER]: NEW_PATHS },
+      schemaPropertiesPending: { Db: ['Rules[Key=x].Added'] },
+    });
+    expect(isNew(undeclared({ path: 'Rules[Key=x].Added.Deep' }), b)).toBe(true);
+    expect(isNew(undeclared({ path: 'Rules[Key=x].Added' }), b)).toBe(true);
+    expect(isDrift(undeclared({ path: 'Rules[Key=xy].Added' }), b)).toBe(true);
+    expect(isDrift(undeclared({ path: 'Rules[Key=x].Name' }), b)).toBe(true);
   });
 
   it('a recorded entry under a new nested path is reconciled as before', () => {
@@ -340,14 +424,63 @@ describe('#2004 nested: buildSchemaProperties (record)', () => {
     ).toBeUndefined();
   });
 
-  it('a strict container of a pattern entry keeps the pattern whole', () => {
+  it('X1: a declined container on ONE element narrows a pattern to that element', () => {
     const p = baseline({
       schemaPropertyPaths: { [CLUSTER]: NEW_PATHS },
       schemaPropertiesPending: { Db: ['Rules.*.Added'] },
     });
-    expect(build([undeclared({ path: 'Rules[Key=x]' })], [], p).schemaPropertiesPending).toEqual({
-      Db: ['Rules.*.Added'],
+    const out = build([undeclared({ path: 'Rules[Key=x]' })], [], p).schemaPropertiesPending;
+    expect(out).toEqual({ Db: ['Rules[Key=x].Added'] });
+    const next = baseline({
+      schemaPropertyPaths: { [CLUSTER]: NEW_PATHS },
+      schemaPropertiesPending: out!,
     });
+    // a value added out of band later on ANOTHER element is drift
+    expect(isDrift(undeclared({ path: 'Rules[Key=y].Added' }), next)).toBe(true);
+    expect(isNew(undeclared({ path: 'Rules[Key=x].Added' }), next)).toBe(true);
+  });
+
+  it('X1: a declined container of a GAINED nested path pends it on that element only', () => {
+    expect(build([undeclared({ path: 'Rules[Key=x]' })]).schemaPropertiesPending).toEqual({
+      Db: ['Rules[Key=x].Added'],
+    });
+  });
+
+  it('X3: a readGap on the PARENT of a gained child pends the child', () => {
+    const gap = (path: string): Finding => ({ ...undeclared({ path }), tier: 'readGap' });
+    expect(build([gap(SV2)]).schemaPropertiesPending).toEqual({ Db: [NEW_PATH] });
+    expect(build([gap('Rules[Key=x]')]).schemaPropertiesPending).toEqual({
+      Db: ['Rules[Key=x].Added'],
+    });
+  });
+
+  it('X4: a pending nested entry survives a re-record while its schema path is absent', () => {
+    const p = baseline({
+      schemaPropertyPaths: { [CLUSTER]: NEW_PATHS },
+      schemaPropertiesPending: { Db: [NEW_PATH] },
+    });
+    const shrunk = { [CLUSTER]: NEW_PATHS.filter((x) => x !== NEW_PATH) };
+    const out = build([], [], p, { currentPaths: shrunk });
+    expect(out.schemaPropertiesPending).toEqual({ Db: [NEW_PATH] });
+    expect(out.schemaPropertyPaths?.[CLUSTER]).toContain(NEW_PATH); // the union keeps it
+    // back in the schema and still uncaptured -> still pending; captured -> cleared
+    expect(build([undeclared()], [], p).schemaPropertiesPending).toEqual({ Db: [NEW_PATH] });
+    expect(build([undeclared()], [entry()], p).schemaPropertiesPending).toBeUndefined();
+  });
+
+  it('T4: a gained top-level name with nested paths pends only through the top-level rule', () => {
+    const out = buildSchemaProperties(
+      { [CLUSTER]: [...TOP, 'Brand'] },
+      [undeclared({ path: 'Brand.Sub' })],
+      [],
+      baseline(),
+      {
+        typeByLogical: TYPES,
+        complete: ['Db'],
+        currentPaths: { [CLUSTER]: [...NEW_PATHS, 'Brand.Sub'] },
+      }
+    );
+    expect(out.schemaPropertiesPending).toEqual({ Db: ['Brand.Sub'] });
   });
 });
 
@@ -412,50 +545,81 @@ describe('#2004 nested: baseline file round trip, validation and lifecycle', () 
 });
 
 describe('#2004 nested: applyBaseline stays linear on a large stack', () => {
-  it('500 resources x 20 undeclared findings against 300 stamped paths per type', () => {
+  // Doubling the whole input (resources and their findings, recorded entries, the stamp and
+  // current-schema sizes, and one HOT resource whose findings and pending list both grow)
+  // must roughly double the time. A per-finding scan of the stamp, the current schema,
+  // `recorded` or a resource's pending list multiplies two doubled sizes, so it shows up as
+  // ~4x; the bound is 3x on the fastest of several runs.
+  const fixture = (k: number) => {
     const TYPES = 5;
+    const STAMP = 2000 * k;
+    const HOT = 1000 * k;
     const stamped: Record<string, string[]> = {};
     const now: Record<string, string[]> = {};
-    const nowPaths: Record<string, string[]> = {};
     const stampedPaths: Record<string, string[]> = {};
+    const nowPaths: Record<string, string[]> = {};
     for (let t = 0; t < TYPES; t++) {
       const type = `AWS::Perf::T${t}`;
-      stamped[type] = Array.from({ length: 300 }, (_, i) => `P${i}`);
+      stamped[type] = Array.from({ length: STAMP }, (_, i) => `P${i}`);
       now[type] = [...stamped[type], 'Added'];
-      stampedPaths[type] = Array.from({ length: 300 }, (_, i) => `P${i}.Sub${i}.Leaf`);
+      stampedPaths[type] = Array.from({ length: STAMP }, (_, i) => `P${i}.*.Leaf${i}`);
       nowPaths[type] = [...stampedPaths[type], 'P1.NewSub'];
     }
     const findings: Finding[] = [];
+    const recorded: RecordedEntry[] = [];
     const complete: string[] = [];
     const pending: Record<string, string[]> = {};
-    for (let r = 0; r < 500; r++) {
+    for (let r = 0; r < 500 * k; r++) {
       const logicalId = `R${r}`;
       const resourceType = `AWS::Perf::T${r % TYPES}`;
       complete.push(logicalId);
-      pending[logicalId] = Array.from({ length: 20 }, (_, i) => `P${i}.Pending${i}`);
-      for (let i = 0; i < 20; i++)
-        findings.push({
-          tier: 'undeclared',
-          logicalId,
-          resourceType,
-          path: i === 0 ? 'P1.NewSub.X' : `P${i * 7}[Key=k${i}].Sub.Leaf${i}`,
-          actual: i,
-        });
+      pending[logicalId] = Array.from({ length: 20 }, (_, i) => `P${i}[Key=p].Leaf${i}`);
+      for (let i = 0; i < 20; i++) {
+        const path = i === 0 ? 'P1.NewSub.X' : `P${STAMP - 1 - i}[Key=k${i}].Leaf${i}`;
+        findings.push({ tier: 'undeclared', logicalId, resourceType, path, actual: i });
+        if (i % 2 === 1) recorded.push({ logicalId, resourceType, path, value: i });
+      }
     }
+    // the HOT resource: HOT findings against HOT pending entries under the same property
+    complete.push('Hot');
+    pending.Hot = Array.from({ length: HOT }, (_, i) => `P2[Key=h${i}].Leaf2`);
+    for (let i = 0; i < HOT; i++)
+      findings.push({
+        tier: 'undeclared',
+        logicalId: 'Hot',
+        resourceType: 'AWS::Perf::T0',
+        path: `P2[Key=x${i}].Leaf2`,
+        actual: i,
+      });
     const b = baseline({
+      recorded,
       completeResources: complete,
       schemaProperties: stamped,
       schemaPropertyPaths: stampedPaths,
       schemaPropertiesPending: pending,
     });
-    const t0 = performance.now();
-    const out = applyBaseline(findings, b, {
-      currentSchemaProperties: now,
-      currentSchemaPropertyPaths: nowPaths,
-    });
-    const ms = performance.now() - t0;
-    expect(out).toHaveLength(10_000);
-    expect(out.filter((f) => f.newSchemaProperty).length).toBe(500);
-    expect(ms).toBeLessThan(2000);
+    const opts = { currentSchemaProperties: now, currentSchemaPropertyPaths: nowPaths };
+    return { findings, b, opts };
+  };
+  const fastest = (k: number): { ms: number; out: Finding[] } => {
+    const { findings, b, opts } = fixture(k);
+    let best = Infinity;
+    let out: Finding[] = [];
+    for (let i = 0; i < 5; i++) {
+      const t0 = performance.now();
+      out = applyBaseline(findings, b, opts);
+      best = Math.min(best, performance.now() - t0);
+    }
+    return { ms: best, out };
+  };
+
+  it('doubling the stack and the schema at most ~doubles the time', () => {
+    fastest(1); // warm up
+    const one = fastest(1);
+    const two = fastest(2);
+    expect(one.out.filter((f) => f.newSchemaProperty).length).toBe(500);
+    expect(two.out).toHaveLength(10_000 + 2000); // the recorded half is suppressed
+    expect(two.ms).toBeLessThan(2000);
+    expect(two.ms / one.ms).toBeLessThan(3);
   });
 });

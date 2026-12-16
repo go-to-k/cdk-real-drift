@@ -758,7 +758,10 @@ The table of every drift kind and its section label is up in
   top-level property, or a new sub-property under an existing one (so its
   value only became readable) is the exception: it is listed as potential drift
   noted `new schema property, not yet recorded` (`newSchemaProperty: true` in `--json`)
-  until you record it.
+  until you record it. Baselines record the schema they were taken against
+  (`schemaProperties` / `schemaPropertyPaths`), so a CI that pins an older cdkrd must be
+  upgraded together with the one that records (0.32.0 rejects `schemaPropertyPaths` as an
+  unknown key).
 - **`↳` origin hint**: when a finding's live value has a recognizable external
   source — e.g. the CloudWatch Application Signals / Lambda Insights
   auto-instrumentation footprint (an added Insights layer + tracer execution

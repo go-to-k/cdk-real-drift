@@ -433,19 +433,41 @@ function collectDefaultPaths(
 // item), for `record` to stamp per type (`schemaPropertyPaths`) so a later check can tell a
 // sub-property AWS added under an EXISTING property from an out-of-band appearance. A path
 // is listed only when its last segment is a property NAME (a bare `P.*` item node adds
-// nothing an array property does not already imply). The walk stops at free-form objects
-// (no `properties`; `patternProperties` / `additionalProperties` maps): their keys are user
-// data, never schema paths.
+// nothing an array property does not already imply).
+//
+// Where the schema's knowledge of a path ENDS, a BOUNDARY marker `<path>.**` is listed
+// (SCHEMA_PATH_BOUNDARY), and no value under it is ever "new":
+//  - a free-form map (`patternProperties`, or an object-valued `additionalProperties`) in ANY
+//    branch at that path: its keys are user data, even where another `oneOf` branch lists a
+//    fixed property of the same name;
+//  - a recursive `$ref` the cycle guard did not expand: its contents are listed once, above
+//    it, so a later schema that expands it one level further (inlines a copy) cannot make an
+//    existing value below it look new. A property AWS adds there is not detected (it stays
+//    drift), a documented limit.
+export const SCHEMA_PATH_BOUNDARY = '**';
 function collectNestedPropertyPaths(
   definitions: Record<string, SchemaNode>,
   properties: Record<string, SchemaNode>
 ): string[] {
   const out = new Set<string>();
-  // a recursive $ref's own path is still a property (its contents are listed once, above it)
-  const add = (path: string): void => {
-    if (path.includes('.') && !path.endsWith('*')) out.add(path);
+  const boundary = (path: string): void => {
+    out.add(`${path}.${SCHEMA_PATH_BOUNDARY}`);
   };
-  walkSchemaNodes(definitions, properties, (_node, path) => add(path), add);
+  walkSchemaNodes(
+    definitions,
+    properties,
+    (node, path) => {
+      if (path.includes('.') && !path.endsWith('*')) out.add(path);
+      const openMap =
+        (node.patternProperties !== undefined && Object.keys(node.patternProperties).length > 0) ||
+        (typeof node.additionalProperties === 'object' && node.additionalProperties !== null);
+      if (openMap) boundary(path);
+    },
+    (path) => {
+      if (path.includes('.') && !path.endsWith('*')) out.add(path);
+      boundary(path);
+    }
+  );
   return [...out].sort();
 }
 

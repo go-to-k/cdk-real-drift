@@ -1090,22 +1090,40 @@ unstamped type keeps the pre-#2004 behavior.
 also stamps `schemaPropertyPaths`: per type, the NESTED property paths of the schema
 (depth >= 2, dotted, `*` for an array item; `SchemaInfo.propertyPaths`, built by the
 same `$ref`-resolving, cycle-guarded schema walk as the default / free-form-map
-collectors in `schema-strip.ts`). The walk stops at free-form objects
-(`patternProperties` / `additionalProperties` maps): their keys are user data, never
-schema paths. A schema above `MAX_STAMPED_NESTED_PATHS` (2,000; only QuickSight
-Analysis / Dashboard measured above it, at ~27,000) is not nested-stamped. The stamp
-follows the same union / carry-over / prune / omit-when-empty rules as
-`schemaProperties`. On check, a finding path maps to a schema path (`[Key=x]` / `[0]`
--> `*`); if any ancestor-or-self schema path of depth >= 2 is absent from the type's
-nested stamp and present in `currentSchemaPropertyPaths`, the value is new-schema
-inventory exactly as above. A path the current schema does not know (a free-form map
-key) is never new by itself, and a type without a nested stamp (a baseline written
-before it) keeps the nested drift. Pending is unchanged: a declined or unread value
-under a newly stamped nested path pends its own value path; when the resource's model
-went unread, the gained schema path itself is pending, and its `*` segment matches any
-element until a record narrows it to the uncaptured elements. Every membership test
-reads Sets built once per type and per resource, so a check costs O(path depth) per
-finding.
+collectors in `schema-strip.ts`). Where the schema's knowledge of a path ends, the list
+carries a boundary marker `<path>.**`: at a free-form map (`patternProperties`, or an
+object-valued `additionalProperties`) in ANY `oneOf` / `anyOf` / `allOf` branch at that
+path, and at a recursive `$ref` the cycle guard did not expand. A schema above
+`MAX_STAMPED_NESTED_PATHS` (2,000; only QuickSight Analysis / Dashboard measured above
+it, at ~27,000) is not nested-stamped. The stamp follows the same union / carry-over /
+prune / omit-when-empty rules as `schemaProperties`. On check, a finding path maps to a
+schema path (`[Key=x]` / `[0]` -> `*`); walking its ancestor-or-self schema paths from
+the top, a path of depth >= 2 absent from the type's nested stamp and present in
+`currentSchemaPropertyPaths` makes the value new-schema inventory exactly as above, and
+the walk stops at a boundary marker in EITHER list. So a path the current schema does not
+know (a free-form map key, even one named like a fixed property of another branch) is
+never new, a finding the classifier flagged `freeFormKey` is never nested-new, and a
+schema that later expands a recursive definition one level further (an inlined copy)
+cannot make an existing value below the stamped boundary look new. A type without a
+nested stamp (a baseline written before it) keeps the nested drift.
+
+Pending follows the same rule as for top-level names, per value path: a declined or
+read-gapped value at or under a newly stamped nested path pends its own path; a declined
+or read-gapped CONTAINER of one (`Rules[Key=x]` over a gained `Rules.*.New`) pends the
+gained path narrowed to that element (`Rules[Key=x].New`). Only when the resource's
+model went unread is the gained schema path itself pending, and its `*` step matches any
+element until a record narrows it to the uncaptured elements, so a value added out of band
+on another element later is drift. A pending entry is kept while the nested schema path it
+sits under is absent from the current schema (the nested twin of R1). Every membership
+test reads Sets built once per type and per resource (recorded entries are indexed too),
+so a check costs O(path depth) per finding.
+
+Known limits, all on the safe side (the value stays drift): a property AWS adds below a
+recursive definition's first expansion, below a structured map value
+(`additionalProperties: { "$ref": ... }`), or below an object that has fixed properties
+and also accepts map keys, is not detected as new. **Forward compatibility:** a baseline
+recorded by this version carries `schemaPropertyPaths`, which 0.32.0 rejects as an
+unknown key, so a CI that pins an older cdkrd must be upgraded together.
 
 `accountId` is in the **filename**, not just a field (R21): the same stack name
 deployed to dev + prod (the very common `env: { account: PERSONAL || SHARED }` CDK
