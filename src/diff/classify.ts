@@ -198,7 +198,17 @@ export const ELB_ATTRIBUTE_BAGS: Record<string, string> = {
 // that off state is declared intent on a sibling resource, not an out-of-band disable. Where
 // the echo exists, gate the cluster entry out (detection stays on the member-instance entry);
 // see the AWS::RDS::DBCluster engine gate below.
-type OffStateContext = { declared: Record<string, unknown>; live: Record<string, unknown> };
+// `declaredPreStrip` is the declared model BEFORE the writeOnly strip: a restore-source key
+// (RDS DBCluster `SnapshotIdentifier` / `SourceDBClusterIdentifier`) is writeOnly, so a predicate
+// reading it from the stripped `declared` never sees it (the #1500/#1704 trap, #2004 review).
+type OffStateContext = {
+  declared: Record<string, unknown>;
+  live: Record<string, unknown>;
+  declaredPreStrip?: Record<string, unknown>;
+  // The DECLARED loop: a declared off-state diverging from live is drift even on a restored
+  // resource, so `notRestored` does not apply there (#2004 review).
+  declaredSide?: boolean;
+};
 // #660 item 1: a MEANINGFUL_WHEN_OFF predicate for a `true`-default switch that a snapshot /
 // point-in-time RESTORE can carry over as an untouched `false`. A fresh, NON-restored resource
 // always reads the pin back `true` (so an undeclared `false` is a real out-of-band disable), but
@@ -215,8 +225,17 @@ type OffStateContext = { declared: Record<string, unknown>; live: Record<string,
 // merely over-conservative — it never itself produces an FP.
 const notRestored =
   (...restoreSourceKeys: string[]) =>
-  ({ declared }: OffStateContext): boolean =>
-    restoreSourceKeys.every((k) => declared[k] === undefined);
+  ({ declared, declaredPreStrip, declaredSide }: OffStateContext): boolean =>
+    declaredSide === true ||
+    restoreSourceKeys.every((k) => (declaredPreStrip ?? declared)[k] === undefined);
+// #2004: WithExpressConfiguration is writeOnly, so read it pre-strip. A parameter `Ref`
+// resolves a CFn Boolean to the string "true".
+const isExpressDeclared = (declared: Record<string, unknown> | undefined): boolean => {
+  const v = declared?.['WithExpressConfiguration'];
+  return v === true || v === 'true';
+};
+const isExpressCluster = ({ declared, declaredPreStrip }: OffStateContext): boolean =>
+  isExpressDeclared(declaredPreStrip ?? declared);
 const MEANINGFUL_WHEN_OFF: Record<string, Record<string, (ctx: OffStateContext) => boolean>> = {
   // A KMS key is always created enabled; `disable-key` (Enabled=false) is always meaningful.
   'AWS::KMS::Key': { Enabled: () => true },
@@ -341,6 +360,17 @@ const MEANINGFUL_WHEN_OFF: Record<string, Record<string, (ctx: OffStateContext) 
       if (typeof engine === 'string' && engine.startsWith('aurora')) return false;
       return notRestored('SnapshotIdentifier', 'SourceDBClusterIdentifier')(ctx);
     },
+    // #2004: every cluster is created inside a VPC (the KNOWN_DEFAULTS true pin); turning VPC
+    // networking off (internet access gateway + IAM master auth) is an explicit act that
+    // isTrivialEmpty would swallow — live-proven invisible before this entry. A restore may
+    // inherit the source's setting, so gate it like AutoMinorVersionUpgrade. An express-
+    // configuration cluster is created with it OFF (the derived default in classifyResource).
+    EnableVPCNetworking: (ctx) =>
+      !isExpressCluster(ctx) && notRestored('SnapshotIdentifier', 'SourceDBClusterIdentifier')(ctx),
+    // On an express cluster both are created ON (the derived defaults); an out-of-band disable
+    // reads `false`, which isTrivialEmpty would otherwise swallow. Off by default elsewhere.
+    EnableInternetAccessGateway: isExpressCluster,
+    EnableIAMDatabaseAuthentication: isExpressCluster,
   },
   // A Neptune DBInstance has no instance-level restore source (only AWS::Neptune::DBCluster
   // restores from a snapshot; its member instances are always CREATED fresh and read the flag
@@ -3595,6 +3625,8 @@ export function classifyResource(
       : undefined;
   // writeOnly cannot be read back: strip it from the DECLARED side too so it is never
   // compared (the LIVE side was already stripped by normalizeLiveModel above).
+  // Restore-source keys are writeOnly; MEANINGFUL_WHEN_OFF predicates read them pre-strip.
+  const declaredPreStrip = { ...declared };
   deepStripPaths(declared, schema.writeOnlyPaths);
   // #712 (symptom B): resolve the snapshotted `DefinitionSubstitutions` into the declared
   // `DefinitionString` (each `${key}` → its value, stringified) BEFORE the declared compare, so
@@ -3670,6 +3702,30 @@ export function classifyResource(
   // still surfaces as the drift #716 restores.
   if (resourceType === 'AWS::IAM::AccessKey') {
     knownDef = { ...knownDef, Status: 'Active' };
+  }
+  // #2004: an unset MaxSigninSessionDuration reads back the role's MaxSessionDuration and keeps
+  // following it (live: 10800/10800 at create, both 7200 after an out-of-band update-role), so
+  // derive the default from the live sibling instead of the static 3600 pin.
+  if (resourceType === 'AWS::IAM::Role' && typeof live['MaxSessionDuration'] === 'number') {
+    knownDef = { ...knownDef, MaxSigninSessionDuration: live['MaxSessionDuration'] };
+  }
+  // #2004: an express-configuration Aurora cluster (WithExpressConfiguration, writeOnly, so read
+  // from the pre-strip `declaredIn`) is created outside a VPC behind an internet access gateway,
+  // with IAM auth, the `postgres` master user and a fixed Serverless v2 scaling block — all
+  // live-confirmed on a barest express deploy. The user who wants otherwise declares them.
+  if (resourceType === 'AWS::RDS::DBCluster' && isExpressDeclared(declaredIn)) {
+    knownDef = {
+      ...knownDef,
+      EnableVPCNetworking: false,
+      EnableInternetAccessGateway: true,
+      EnableIAMDatabaseAuthentication: true,
+      MasterUsername: 'postgres',
+      ServerlessV2ScalingConfiguration: {
+        MinCapacity: 0,
+        MaxCapacity: 16,
+        SecondsUntilAutoPause: 300,
+      },
+    };
   }
   // A Redshift RA3 cluster is ALWAYS encrypted (RA3 mandates encryption — it can never be false)
   // and AWS enables AvailabilityZoneRelocation for it by default, so an RA3 cluster that declares
@@ -4350,7 +4406,12 @@ export function classifyResource(
     const offStateIsMeaningful =
       schemaPath in knownDefPaths &&
       !matchesKnownDefault(value, knownDefPaths[schemaPath]) &&
-      (MEANINGFUL_WHEN_OFF_NESTED[resourceType]?.[schemaPath]?.({ declared, live }) ?? false);
+      (MEANINGFUL_WHEN_OFF_NESTED[resourceType]?.[schemaPath]?.({
+        declared,
+        live,
+        declaredPreStrip,
+      }) ??
+        false);
     if (!offStateIsMeaningful && isTrivialEmpty(value)) return;
     // #863: `isAllAwsTags` matches two shapes — an ARRAY of `{Key:'aws:*'}` (an unambiguous
     // tag LIST: AWS-managed system tags, always safe to drop) and an OBJECT whose keys are
@@ -4493,7 +4554,12 @@ export function classifyResource(
       if (
         schemaPath in knownDefPaths &&
         !matchesKnownDefault(value, knownDefPaths[schemaPath]) &&
-        (MEANINGFUL_WHEN_OFF_NESTED[resourceType]?.[schemaPath]?.({ declared, live }) ?? false)
+        (MEANINGFUL_WHEN_OFF_NESTED[resourceType]?.[schemaPath]?.({
+          declared,
+          live,
+          declaredPreStrip,
+        }) ??
+          false)
       ) {
         return false;
       }
@@ -5345,7 +5411,14 @@ export function classifyResource(
         isTrivialEmpty(d.stateValue) &&
         d.path in knownDef &&
         deepEqual(d.awsValue, knownDef[d.path]) &&
-        !(MEANINGFUL_WHEN_OFF[resourceType]?.[d.path]?.({ declared, live }) ?? false)
+        !(
+          MEANINGFUL_WHEN_OFF[resourceType]?.[d.path]?.({
+            declared,
+            live,
+            declaredPreStrip,
+            declaredSide: true,
+          }) ?? false
+        )
       )
         continue;
       // An UNORDERED_OBJECT_ARRAY element drift: the array was sorted on BOTH sides before
@@ -6057,7 +6130,7 @@ export function classifyResource(
     const offStateIsMeaningful =
       k in knownDef &&
       !matchesKnownDefault(v, knownDef[k]) &&
-      (MEANINGFUL_WHEN_OFF[resourceType]?.[k]?.({ declared, live }) ?? false);
+      (MEANINGFUL_WHEN_OFF[resourceType]?.[k]?.({ declared, live, declaredPreStrip }) ?? false);
     if (
       !offStateIsMeaningful &&
       (isTrivialEmpty(v) || isSelfEchoTrivialEmpty(v, physicalId) || isEmptyPolicyShell(v))
