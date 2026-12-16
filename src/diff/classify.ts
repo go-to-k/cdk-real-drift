@@ -205,6 +205,9 @@ type OffStateContext = {
   declared: Record<string, unknown>;
   live: Record<string, unknown>;
   declaredPreStrip?: Record<string, unknown>;
+  // The DECLARED loop: a declared off-state diverging from live is drift even on a restored
+  // resource, so `notRestored` does not apply there (#2004 review).
+  declaredSide?: boolean;
 };
 // #660 item 1: a MEANINGFUL_WHEN_OFF predicate for a `true`-default switch that a snapshot /
 // point-in-time RESTORE can carry over as an untouched `false`. A fresh, NON-restored resource
@@ -222,7 +225,8 @@ type OffStateContext = {
 // merely over-conservative — it never itself produces an FP.
 const notRestored =
   (...restoreSourceKeys: string[]) =>
-  ({ declared, declaredPreStrip }: OffStateContext): boolean =>
+  ({ declared, declaredPreStrip, declaredSide }: OffStateContext): boolean =>
+    declaredSide === true ||
     restoreSourceKeys.every((k) => (declaredPreStrip ?? declared)[k] === undefined);
 // #2004: WithExpressConfiguration is writeOnly, so read it pre-strip. A parameter `Ref`
 // resolves a CFn Boolean to the string "true".
@@ -5407,9 +5411,14 @@ export function classifyResource(
         isTrivialEmpty(d.stateValue) &&
         d.path in knownDef &&
         deepEqual(d.awsValue, knownDef[d.path]) &&
-        // No `declaredPreStrip` here on purpose: a DECLARED off-state diverging from live is
-        // drift even on a restored resource, so the restore gate must not apply (#2004 review).
-        !(MEANINGFUL_WHEN_OFF[resourceType]?.[d.path]?.({ declared, live }) ?? false)
+        !(
+          MEANINGFUL_WHEN_OFF[resourceType]?.[d.path]?.({
+            declared,
+            live,
+            declaredPreStrip,
+            declaredSide: true,
+          }) ?? false
+        )
       )
         continue;
       // An UNORDERED_OBJECT_ARRAY element drift: the array was sorted on BOTH sides before

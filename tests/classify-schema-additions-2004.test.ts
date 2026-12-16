@@ -239,3 +239,35 @@ describe('#2004 review: restore gate and string booleans', () => {
     expect(tier(findings, 'undeclared')).toEqual([]);
   });
 });
+
+describe('#2004 review: declared off-state on an express cluster', () => {
+  it('a declared EnableInternetAccessGateway=false turned on out of band surfaces', () => {
+    const findings = classifyResource(
+      {
+        logicalId: 'Cluster',
+        resourceType: 'AWS::RDS::DBCluster',
+        physicalId: 'express',
+        declared: {
+          Engine: 'aurora-postgresql',
+          WithExpressConfiguration: 'true',
+          EnableVPCNetworking: true,
+          EnableInternetAccessGateway: false,
+        },
+      },
+      {
+        Engine: 'aurora-postgresql',
+        EnableVPCNetworking: true,
+        EnableInternetAccessGateway: true,
+        EnableIAMDatabaseAuthentication: true,
+        MasterUsername: 'postgres',
+        ServerlessV2ScalingConfiguration: {
+          SecondsUntilAutoPause: 300,
+          MinCapacity: 0,
+          MaxCapacity: 16,
+        },
+      },
+      emptySchema(['WithExpressConfiguration'])
+    );
+    expect(tier(findings, 'declared')).toEqual(['EnableInternetAccessGateway']);
+  });
+});
