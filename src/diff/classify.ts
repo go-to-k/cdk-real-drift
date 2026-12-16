@@ -20,7 +20,9 @@ import {
   ecsDaemonDerivedMinimumHealthyPercent,
   elbTargetGroupDerivedHealthCheckPort,
   elbTargetGroupDerivedHealthCheckProtocol,
+  isRdsExpressCluster,
   logsDeliveryDerivedRetention,
+  rdsClusterDerivedNetworkingDefaults,
   rdsReplicaDerivedBackupRetention,
   route53HealthCheckDerivedPort,
 } from '../normalize/derived-defaults.js';
@@ -230,10 +232,8 @@ const notRestored =
     restoreSourceKeys.every((k) => (declaredPreStrip ?? declared)[k] === undefined);
 // #2004: WithExpressConfiguration is writeOnly, so read it pre-strip. A parameter `Ref`
 // resolves a CFn Boolean to the string "true".
-const isExpressDeclared = (declared: Record<string, unknown> | undefined): boolean => {
-  const v = declared?.['WithExpressConfiguration'];
-  return v === true || v === 'true';
-};
+const isExpressDeclared = (declared: Record<string, unknown> | undefined): boolean =>
+  isRdsExpressCluster(declared?.['WithExpressConfiguration']);
 const isExpressCluster = ({ declared, declaredPreStrip }: OffStateContext): boolean =>
   isExpressDeclared(declaredPreStrip ?? declared);
 const MEANINGFUL_WHEN_OFF: Record<string, Record<string, (ctx: OffStateContext) => boolean>> = {
@@ -3716,9 +3716,8 @@ export function classifyResource(
   if (resourceType === 'AWS::RDS::DBCluster' && isExpressDeclared(declaredIn)) {
     knownDef = {
       ...knownDef,
-      EnableVPCNetworking: false,
-      EnableInternetAccessGateway: true,
-      EnableIAMDatabaseAuthentication: true,
+      // revert/plan.ts derives the same three through derivedRevertDefaultFor.
+      ...rdsClusterDerivedNetworkingDefaults(true),
       MasterUsername: 'postgres',
       ServerlessV2ScalingConfiguration: {
         MinCapacity: 0,

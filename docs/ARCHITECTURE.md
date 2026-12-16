@@ -885,6 +885,20 @@ only when non-zero — unrecorded values are named as such, never folded into
     finding). Scoped to the EXACT top-level path: deeper
     `Policies.*` declared drift still patches via CC. A resource with both kinds
     of findings splits into one `cc` item and one `sdk` item.
+  - **Group-scoped SDK writers** (`SDK_GROUP_WRITERS`, #2005): a CC-writable type
+    where SEVERAL top-level properties must change together in ONE native call, and
+    only when a `trigger` property itself drifted. An `AWS::RDS::DBCluster` whose
+    `EnableVPCNetworking` drifted batches it with `EnableInternetAccessGateway` /
+    `EnableIAMDatabaseAuthentication` into one `rds:ModifyDBCluster`, because RDS
+    validates the networking mode as a unit (three CC removes are rejected). Back
+    into a VPC the call also carries the declared `DBSubnetGroupName`,
+    `VpcSecurityGroupIds`, master-user auth type `password` and the LITERAL declared
+    `MasterUserPassword`; with no literal password (Secrets Manager-managed, a
+    dynamic reference, a NoEcho parameter) or no resolvable subnet group the plan
+    reports it not-revertable with the manual command. Out of a VPC (an express
+    cluster, whose derived default is gateway mode) it sets the gateway, IAM auth and
+    master-user auth type `iam-db-auth`. The writer aborts without writing when the
+    live flags no longer match what `check` saw. A lone IAM-auth drift stays on CC.
 - **Not revertable (reported honestly, never silently skipped)**:
   (`AWS::Lambda::Permission` and `AWS::Budgets::Budget` USED to head this list; both
   graduated to SDK writers once their readers grew full projections — Budgets via

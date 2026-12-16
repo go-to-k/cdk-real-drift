@@ -219,6 +219,12 @@ import {
   type UpdateSlotTypeCommandInput,
   type VoiceSettings,
 } from '@aws-sdk/client-lex-models-v2';
+import {
+  DescribeDBClustersCommand as RdsDescribeDBClustersCommand,
+  ModifyDBClusterCommand as RdsModifyDBClusterCommand,
+  type ModifyDBClusterCommandInput as RdsModifyDBClusterCommandInput,
+  RDSClient,
+} from '@aws-sdk/client-rds';
 import { ChangeResourceRecordSetsCommand, Route53Client } from '@aws-sdk/client-route-53';
 import { DeleteBucketPolicyCommand, PutBucketPolicyCommand, S3Client } from '@aws-sdk/client-s3';
 import {
@@ -246,6 +252,12 @@ import {
 import { partitionForRegion } from '../desired/template-adapter.js';
 import { NESTED_ARRAY_IDENTITY } from '../diff/classify.js';
 import { deepEqual } from '../diff/drift-calculator.js';
+import {
+  RDS_CLUSTER_NETWORKING_PATHS,
+  type RdsClusterNetworkingPath,
+  rdsClusterDerivedNetworkingDefaults,
+} from '../normalize/derived-defaults.js';
+import { hasUnresolved } from '../normalize/intrinsic-resolver.js';
 import { identityField } from '../normalize/noise.js';
 import { canonicalizeForCompare } from '../normalize/pipeline.js';
 import { collectLogDeliverySids } from '../normalize/policy-canonical.js';
@@ -878,6 +890,179 @@ const writeDocDbInstance: SdkWriter = async (ctx, ops) => {
       new ModifyDBInstanceCommand(input)
     );
   assertOpsConsumed('DocDB DBInstance', ops, DOCDB_INSTANCE_MODIFY_PARAMS);
+};
+
+// AWS::RDS::DBCluster networking mode (#2005). Moving an Aurora PostgreSQL cluster between
+// VPC networking and internet-access-gateway mode is ONE ModifyDBCluster that RDS validates
+// as a unit; the three CC properties cannot be patched one by one (a Cloud Control patch of
+// the three `remove`s is rejected: "requires IAM DB authentication for the master user when
+// Internet Access Gateway is enabled"). The call must also carry what the CC model lacks:
+//   - into a VPC: the DB subnet group (else "InvalidSubnet: No default subnet detected"),
+//     master-user auth type `password` and a master password. The password is write-only,
+//     so it exists only as a LITERAL declared MasterUserPassword; a Secrets Manager-managed
+//     password, a dynamic reference, a NoEcho parameter or no password at all is refused
+//     with the manual command, never guessed.
+//   - out of a VPC (an express-configuration cluster, whose default is gateway mode): the
+//     gateway, IAM database auth and master-user auth type `iam-db-auth`. No password needed.
+// Routed by SDK_GROUP_WRITERS: only when EnableVPCNetworking itself drifted; a lone IAM-auth
+// drift on a VPC cluster stays an ordinary Cloud Control revert. VpcSecurityGroupIds joins the
+// group because a cluster outside a VPC reads it back EMPTY (a declared drift whose own Cloud
+// Control patch RDS rejects: "VPC networking is disabled but you specified a
+// VpcSecurityGroupIds parameter" — live); the restore re-attaches the declared groups.
+const RDS_SG_PATH = 'VpcSecurityGroupIds';
+const RDS_NETWORKING_PATHS: ReadonlySet<string> = new Set([
+  ...RDS_CLUSTER_NETWORKING_PATHS,
+  RDS_SG_PATH,
+]);
+const resolvedString = (v: unknown): string | undefined =>
+  typeof v === 'string' && v.length > 0 && !hasUnresolved(v) ? v : undefined;
+const asBool = (v: unknown): boolean | undefined =>
+  v === true || v === 'true' ? true : v === false || v === 'false' ? false : undefined;
+const resolvedStringList = (v: unknown): string[] | undefined => {
+  if (!Array.isArray(v) || v.length === 0) return undefined;
+  const out = v.map(resolvedString);
+  return out.every((s): s is string => s !== undefined) ? out : undefined;
+};
+
+/** Why a restore INTO a VPC cannot be written for this declared model (undefined = it can).
+ *  The returned text ends with the manual command, with placeholders for what is missing. */
+export function rdsClusterVpcRestoreBlocker(
+  declared: Record<string, unknown>,
+  clusterId: string,
+  region: string,
+  disableIamAuth: boolean
+): string | undefined {
+  const subnetGroup = resolvedString(declared['DBSubnetGroupName']);
+  const password = resolvedString(declared['MasterUserPassword']);
+  const why =
+    asBool(declared['ManageMasterUserPassword']) === true
+      ? 'the master password is managed in Secrets Manager (ManageMasterUserPassword), so cdkrd has no password to send'
+      : !password
+        ? 'the template declares no literal MasterUserPassword (a dynamic reference or NoEcho parameter cannot be read back), so cdkrd has no password to send'
+        : !subnetGroup
+          ? 'the template declares no resolvable DBSubnetGroupName, so cdkrd cannot name the subnet group to return to'
+          : undefined;
+  if (why === undefined) return undefined;
+  return (
+    `moving the cluster back into its VPC needs one ModifyDBCluster carrying the DB subnet group, ` +
+    `the master-user auth type and a master password; ${why}. Restore it manually: ` +
+    `aws rds modify-db-cluster --region ${region} --db-cluster-identifier ${clusterId} ` +
+    `--enable-vpc-networking --db-subnet-group-name ${subnetGroup ?? '<db-subnet-group>'} ` +
+    `--no-enable-internet-access-gateway --master-user-authentication-type password ` +
+    `--master-user-password <password>` +
+    (disableIamAuth ? ' --no-enable-iam-database-authentication' : '') +
+    ' --apply-immediately'
+  );
+}
+
+const writeRdsClusterNetworking: SdkWriter = async (ctx, ops) => {
+  const id = str(ctx.physicalId) ?? str(ctx.declared['DBClusterIdentifier']);
+  if (!id) throw new Error('cannot resolve DB cluster identifier for revert');
+  // Every op must be a networking flag or the security groups, at the top level — refuse
+  // BEFORE any write, since this writer sends them as one call.
+  assertOpsConsumed('RDS DBCluster', ops, (s) => RDS_NETWORKING_PATHS.has(s));
+  for (const op of ops)
+    if (op.path !== `/${opTopSeg(op.path)}`)
+      throw new Error(`RDS DBCluster revert cannot apply nested path ${op.path}`);
+  const sgOp = ops.find((o) => opTopSeg(o.path) === RDS_SG_PATH);
+  const flagOps = ops.filter((o) => o !== sgOp);
+  const defaults = rdsClusterDerivedNetworkingDefaults(ctx.declared['WithExpressConfiguration']);
+  const target: Partial<Record<RdsClusterNetworkingPath, boolean>> = {};
+  for (const op of flagOps) {
+    const path = opTopSeg(op.path) as RdsClusterNetworkingPath;
+    const v = op.op === 'add' ? asBool(op.value) : defaults[path];
+    if (v === undefined)
+      throw new Error(`RDS DBCluster ${path} revert target is not a boolean; update it manually`);
+    target[path] = v;
+  }
+  const targetVpc = target.EnableVPCNetworking;
+  if (targetVpc === undefined)
+    throw new Error(
+      'RDS DBCluster EnableInternetAccessGateway / EnableIAMDatabaseAuthentication revert must ' +
+        'be applied together with EnableVPCNetworking: RDS validates the networking mode as one ' +
+        'change. Select EnableVPCNetworking too, or update the cluster manually'
+    );
+  const rds = new RDSClient({ region: ctx.region, ...CLIENT_TIMEOUTS });
+  const cluster = (await rds.send(new RdsDescribeDBClustersCommand({ DBClusterIdentifier: id })))
+    .DBClusters?.[0];
+  if (!cluster) throw new Error(`DB cluster ${id} not found`);
+  const live: Record<RdsClusterNetworkingPath, boolean | undefined> = {
+    EnableVPCNetworking: cluster.VPCNetworkingEnabled,
+    EnableInternetAccessGateway: cluster.InternetAccessGatewayEnabled,
+    EnableIAMDatabaseAuthentication: cluster.IAMDatabaseAuthenticationEnabled,
+  };
+  // Freshness guard: the live flags must still be what `check` saw (op.prior = f.actual), and
+  // the networking mode must still be the one being undone. Otherwise abort, write nothing.
+  for (const op of flagOps) {
+    const path = opTopSeg(op.path) as RdsClusterNetworkingPath;
+    if (op.prior !== undefined && live[path] !== asBool(op.prior))
+      throw new Error(
+        `RDS DBCluster ${path} changed since check (check saw ${JSON.stringify(op.prior)}, ` +
+          `live is now ${JSON.stringify(live[path])}); re-run check before reverting`
+      );
+  }
+  if (live.EnableVPCNetworking !== !targetVpc)
+    throw new Error(
+      `RDS DBCluster VPC networking is ${JSON.stringify(live.EnableVPCNetworking)} live, not the ` +
+        `state this revert undoes; re-run check before reverting`
+    );
+  const input: RdsModifyDBClusterCommandInput = {
+    DBClusterIdentifier: id,
+    ApplyImmediately: true,
+    EnableVPCNetworking: targetVpc,
+  };
+  if (targetVpc) {
+    const blocker = rdsClusterVpcRestoreBlocker(
+      ctx.declared,
+      id,
+      ctx.region,
+      target.EnableIAMDatabaseAuthentication === false
+    );
+    if (blocker) throw new Error(`RDS DBCluster revert refused: ${blocker}`);
+    if (target.EnableInternetAccessGateway === true)
+      throw new Error(
+        'RDS DBCluster cannot keep an internet access gateway with VPC networking on; update it manually'
+      );
+    input.DBSubnetGroupName = resolvedString(ctx.declared['DBSubnetGroupName']);
+    input.EnableInternetAccessGateway = false;
+    input.MasterUserAuthenticationType = 'password';
+    input.MasterUserPassword = resolvedString(ctx.declared['MasterUserPassword']);
+    if (target.EnableIAMDatabaseAuthentication !== undefined)
+      input.EnableIAMDatabaseAuthentication = target.EnableIAMDatabaseAuthentication;
+    // Back in the VPC the cluster needs its declared security groups, or RDS attaches the
+    // VPC default group and the declared VpcSecurityGroupIds drifts.
+    const sgs = resolvedStringList(ctx.declared[RDS_SG_PATH]);
+    if (
+      sgOp &&
+      (sgOp.op !== 'add' ||
+        !sgs ||
+        !Array.isArray(sgOp.value) ||
+        !deepEqual([...sgOp.value].map(String).sort(), [...sgs].sort()))
+    )
+      throw new Error(
+        'RDS DBCluster VpcSecurityGroupIds revert target is not the resolved declared list; update it manually'
+      );
+    if (sgs) input.VpcSecurityGroupIds = sgs;
+  } else {
+    // Gateway mode requires the gateway AND IAM database auth for the master user, and a
+    // cluster outside a VPC carries no security groups.
+    if (sgOp)
+      throw new Error(
+        'RDS DBCluster without VPC networking cannot carry VpcSecurityGroupIds; update it manually'
+      );
+    if (
+      target.EnableInternetAccessGateway === false ||
+      target.EnableIAMDatabaseAuthentication === false
+    )
+      throw new Error(
+        'RDS DBCluster without VPC networking requires the internet access gateway and IAM ' +
+          'database authentication; update it manually'
+      );
+    input.EnableInternetAccessGateway = true;
+    input.EnableIAMDatabaseAuthentication = true;
+    input.MasterUserAuthenticationType = 'iam-db-auth';
+  }
+  await rds.send(new RdsModifyDBClusterCommand(input));
 };
 
 // AWS::CloudFront::Distribution — Cloud Control CAN read this type, but its
@@ -3437,6 +3622,42 @@ export const SDK_PROP_WRITERS: Record<string, Record<string, SdkWriter>> = {
   },
 };
 
+// Group-scoped SDK writers (#2005): a CC-writable type where SEVERAL top-level properties
+// must be reverted together in ONE native call, and only when the `trigger` property itself
+// drifted. plan.ts batches every finding at `paths` of a resource into one sdk item when a
+// finding at `trigger` is in the plan; otherwise those paths stay on Cloud Control. `refuse`
+// is consulted at plan time so an unwritable case is reported not-revertable (with the
+// manual command) before the confirm prompt; the writer re-checks it before writing.
+export interface GroupWriterSpec {
+  paths: ReadonlySet<string>;
+  trigger: string;
+  writer: SdkWriter;
+  refuse?: (
+    declared: Record<string, unknown>,
+    ctx: { physicalId: string; region: string },
+    // the trigger finding's check-time value and the group's findings' (path -> actual)
+    triggerActual: unknown,
+    groupActuals: ReadonlyMap<string, unknown>
+  ) => string | undefined;
+}
+export const SDK_GROUP_WRITERS: Record<string, GroupWriterSpec> = {
+  'AWS::RDS::DBCluster': {
+    paths: RDS_NETWORKING_PATHS,
+    trigger: 'EnableVPCNetworking',
+    writer: writeRdsClusterNetworking,
+    // Only the restore INTO a VPC needs a password and subnet group (live VPC off).
+    refuse: (declared, ctx, triggerActual, groupActuals) =>
+      asBool(triggerActual) === false
+        ? rdsClusterVpcRestoreBlocker(
+            declared,
+            ctx.physicalId,
+            ctx.region,
+            asBool(groupActuals.get('EnableIAMDatabaseAuthentication')) === true
+          )
+        : undefined,
+  },
+};
+
 // Re-point an RFC6902 pointer's IDENTITY-bracket array segments (`/Prop[<id>]/sub`, which
 // Cloud Control would read as a literal key named `Prop[<id>]`) to the matching LIVE-array
 // INDEX (`/Prop/<index>/sub`, a valid pointer CC applies read-modify-write). The index is
@@ -3691,6 +3912,9 @@ function pointerToDotted(pointer: string): string {
 export function resolveSdkWriter(resourceType: string, ops: PatchOp[]): SdkWriter | undefined {
   const whole = SDK_WRITERS[resourceType];
   if (whole) return whole;
+  const group = SDK_GROUP_WRITERS[resourceType];
+  if (group && ops.length > 0 && ops.every((o) => group.paths.has(opTopSeg(o.path))))
+    return group.writer;
   const byProp = SDK_PROP_WRITERS[resourceType];
   const top = ops[0]?.path.split('/')[1]?.replace(/~1/g, '/').replace(/~0/g, '~');
   if (byProp && top && byProp[top]) return byProp[top];

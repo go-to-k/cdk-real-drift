@@ -1289,6 +1289,10 @@ re-supplied in place, since Cloud Control has no handler for the type),
 Description / State / ExecutionRoleArn / PolicyDetails shape is re-supplied in
 place, since Cloud Control has no handler for the type),
 `docdb:ModifyDBCluster` / `ModifyDBInstance`,
+`rds:DescribeDBClusters` / `rds:ModifyDBCluster` (reverts an out-of-band move of an
+`AWS::RDS::DBCluster` into or out of VPC networking in one call; moving back into a
+VPC needs a literal `MasterUserPassword` in the template, otherwise the manual
+command is printed),
 `config:DescribeConfigRules` / `config:PutConfigRule`,
 `config:PutConfigurationRecorder` (reverts an
 `AWS::Config::ConfigurationRecorder` — a whole-recorder upsert re-supplying the

@@ -25,6 +25,9 @@ import {
   elbTargetGroupDerivedHealthCheckPort,
   elbTargetGroupDerivedHealthCheckProtocol,
   logsDeliveryDerivedRetention,
+  isRdsExpressCluster,
+  RDS_CLUSTER_NETWORKING_PATHS,
+  rdsClusterDerivedNetworkingDefaults,
   rdsReplicaDerivedBackupRetention,
   route53HealthCheckDerivedPort,
 } from '../normalize/derived-defaults.js';
@@ -41,6 +44,7 @@ import { SDK_OVERRIDES } from '../read/overrides.js';
 import type { Finding, SchemaInfo } from '../types.js';
 import {
   SDK_DELETERS,
+  SDK_GROUP_WRITERS,
   SDK_NESTED_WRITERS,
   SDK_PROP_WRITERS,
   SDK_REBUILD_WRITER_TYPES,
@@ -1310,6 +1314,20 @@ export function buildRevertPlan(
   // the WHOLE declared array converges deterministically regardless of live order. Track the
   // (logicalId, arrayPath) pairs already emitted so N element findings yield ONE op.
   const wholeArrayEmitted = new Set<string>();
+  // #2005: resources whose group-scoped SDK writer (SDK_GROUP_WRITERS) is triggered — a
+  // finding at the spec's trigger path is in this plan's input. Keyed by logicalId -> that
+  // finding, plus the check-time value of every finding the group owns.
+  const groupTriggered = new Map<string, { trigger: Finding; actuals: Map<string, unknown> }>();
+  for (const f of findings) {
+    const spec = SDK_GROUP_WRITERS[f.resourceType];
+    if (!spec || (f.tier !== 'declared' && f.tier !== 'undeclared')) continue;
+    if (f.path === spec.trigger)
+      groupTriggered.set(f.logicalId, { trigger: f, actuals: new Map() });
+  }
+  for (const f of findings) {
+    const g = groupTriggered.get(f.logicalId);
+    if (g && SDK_GROUP_WRITERS[f.resourceType]?.paths.has(f.path)) g.actuals.set(f.path, f.actual);
+  }
 
   for (let f of findings) {
     // Show the construct path WITHIN the stack (stack/Stage prefix stripped), the same as the
@@ -1650,11 +1668,29 @@ export function buildRevertPlan(
     const propScoped =
       !SDK_WRITERS[f.resourceType] &&
       SDK_PROP_WRITERS[f.resourceType]?.[bagElement?.prop ?? f.path] !== undefined;
+    // #2005: a group-scoped SDK writer batches every finding at its paths into ONE sdk item,
+    // but only when the trigger finding is in the plan (else they stay on Cloud Control).
+    const groupSpec = SDK_GROUP_WRITERS[f.resourceType];
+    const groupHit = groupSpec?.paths.has(f.path) ? groupTriggered.get(f.logicalId) : undefined;
+    const groupScoped = !SDK_WRITERS[f.resourceType] && !propScoped && groupHit !== undefined;
+    if (groupScoped && groupSpec?.refuse) {
+      const reason = groupSpec.refuse(
+        opts.declaredForLogical?.(f.logicalId) ?? {},
+        { physicalId: f.physicalId ?? f.logicalId, region: opts.identity?.region ?? '<region>' },
+        groupHit.trigger.actual,
+        groupHit.actuals
+      );
+      if (reason !== undefined) {
+        notRevertable.push({ displayId, resourceType: f.resourceType, path: f.path, reason });
+        continue;
+      }
+    }
     // A nested-path SDK writer (SDK_NESTED_WRITERS) reverts a DEEP sub-field its predicate
     // matches (e.g. ApiGateway Method integration knobs). Unlike propScoped, every matching
     // nested op of one resource batches into ONE sdk item (no path suffix in the key below) —
     // the writer translates them to the type's native granular API in one or few calls.
-    const nestedScoped = !SDK_WRITERS[f.resourceType] && !propScoped && isNestedSdkWritable(f);
+    const nestedScoped =
+      !SDK_WRITERS[f.resourceType] && !propScoped && !groupScoped && isNestedSdkWritable(f);
     // A JSON-string property (JSON_STRING_PROPS) can NEVER be reverted via Cloud Control:
     // CC re-serializes the JSON it stores into the provider's string field with spaces,
     // which the provider rejects (Config: "Blank spaces are not acceptable") — proven live.
@@ -1758,7 +1794,7 @@ export function buildRevertPlan(
       continue;
     }
     const kind: RevertItem['kind'] =
-      SDK_WRITERS[f.resourceType] || propScoped || nestedScoped ? 'sdk' : 'cc';
+      SDK_WRITERS[f.resourceType] || propScoped || nestedScoped || groupScoped ? 'sdk' : 'cc';
 
     // Reverting an SG's reflected SecurityGroupIngress/Egress is a whole-array CC replacement;
     // merge back the rules declared by sibling standalone SG-rule resources (which the live SG
@@ -1776,7 +1812,9 @@ export function buildRevertPlan(
     const op = revertOp(toRevert, recorded, opts.identity, declaredModel);
     // (#1745: a bag element groups under its BAG prop so declared per-key drift and
     // undeclared bag elements of one resource land in the same writer item)
-    const key = `${f.logicalId} ${kind}${propScoped ? ` ${bagElement?.prop ?? f.path}` : ''}`;
+    const key = `${f.logicalId} ${kind}${propScoped ? ` ${bagElement?.prop ?? f.path}` : ''}${
+      groupScoped ? ' group' : ''
+    }`;
     const item =
       itemsByLogical.get(key) ??
       ({
@@ -1947,6 +1985,18 @@ function derivedRevertDefaultFor(
     }
     if (path === 'HealthCheckPort')
       return elbTargetGroupDerivedHealthCheckPort(declared['Protocol']);
+  }
+  // #2005: an express-configuration cluster's networking flags derive from
+  // WithExpressConfiguration (write-only, kept in the gather desired model) — the same
+  // derivation classify folds with.
+  if (
+    resourceType === 'AWS::RDS::DBCluster' &&
+    isRdsExpressCluster(declared['WithExpressConfiguration']) &&
+    (RDS_CLUSTER_NETWORKING_PATHS as readonly string[]).includes(path)
+  ) {
+    return rdsClusterDerivedNetworkingDefaults(true)[
+      path as (typeof RDS_CLUSTER_NETWORKING_PATHS)[number]
+    ];
   }
   if (resourceType === 'AWS::RDS::DBInstance' && path === 'BackupRetentionPeriod') {
     return rdsReplicaDerivedBackupRetention(declared['SourceDBInstanceIdentifier']);
