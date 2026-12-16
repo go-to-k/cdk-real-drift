@@ -780,6 +780,10 @@ export async function writeBaseline(
     // run), and a per-resource pending exception finds its type. Optional: an omitting
     // caller prunes nothing.
     templateTypeByLogical?: ReadonlyMap<string, string> | undefined;
+    // #2004: logicalIds whose own live model was read this run (Desired's
+    // `modelReadLogicalIds`). Optional: omitted, a whole-model miss is inferred from the
+    // findings (skipped / deleted / model read failed / a whole-resource readGap).
+    modelReadLogicalIds?: string[] | undefined;
   } = {}
 ): Promise<{ path: string; count: number }> {
   const allIds = opts.allLogicalIds ?? [
@@ -825,6 +829,7 @@ export async function writeBaseline(
     // #2004: the per-type schema property-name stamp.
     ...buildSchemaProperties(opts.schemaProperties, findings, recorded, opts.previous, {
       typeByLogical: opts.templateTypeByLogical,
+      modelRead: opts.modelReadLogicalIds,
       complete: completeResources,
     }),
   });
@@ -892,19 +897,18 @@ function ownEntry<T>(map: Readonly<Record<string, T>> | undefined, key: string):
  * stamp, so a transient failure never drops it.
  *
  * Pending: when a type's stamp gains a name, every resource of that type in the `complete`
- * set being written records what this run did NOT capture there: the whole NAME when its
- * value went unread (the whole resource skipped / deleted / whole-resource readGap / model
- * read failed, or a readGap on that property), else exactly the PATHS of live values under it
- * that were declined or ignored (not in `recorded`). Without this, the untouched value would
- * read as confirmed "appeared since record" drift on the next check. It is per RESOURCE so one
- * unread or declined resource never stops a correctly-read sibling of the same type from being
- * watched, and per PATH so a recorded child of the property (compared against its entry) or a
- * child that was unset at record time (a later appearance is drift) is watched as usual. A
- * property-level readGap on ANOTHER property does not count. A previously pending entry is
- * kept verbatim while its property is absent from the current schema (nothing could be read
- * or decided), and otherwise re-tested against its own value only, so a later record that
- * captures it (or reads it unset) clears it. Only complete resources carry pending entries:
- * on any other one an entry-less value is unrecorded regardless.
+ * set being written records what this run did NOT capture there: the whole NAME only when
+ * the resource's OWN live model went unread (`opts.modelRead`; a child-scan gap on a read
+ * parent does not count), else exactly the uncaptured PATHS under it — a readGap's own path
+ * (never an ancestor) and each declined / ignored value. Without this, the untouched value
+ * would read as confirmed "appeared since record" drift on the next check. It is per RESOURCE
+ * and per PATH, so a correctly-read sibling resource, a recorded child (compared against its
+ * entry), a correctly-read sibling path and a child that appears later are all watched.
+ * A previously pending entry NEVER widens: it is kept as is while its property is absent from
+ * the current schema, the model went unread, or its own value (or a container of it) went
+ * uncaptured; otherwise it shrinks to the narrower uncaptured paths under it, so a record
+ * that captures the value (or reads it unset) clears it. Only complete resources carry
+ * pending entries: on any other one an entry-less value is unrecorded regardless.
  *
  * `opts.typeByLogical` is the template's logicalId -> type (prunes stamps of types and pending
  * entries of resources that left the template; omitted, nothing is pruned and a resource's
@@ -920,6 +924,7 @@ export function buildSchemaProperties(
   opts: {
     typeByLogical?: ReadonlyMap<string, string> | undefined;
     complete?: Iterable<string> | undefined;
+    modelRead?: Iterable<string> | undefined;
   } = {}
 ): {
   schemaProperties?: Record<string, string[]>;
@@ -941,29 +946,32 @@ export function buildSchemaProperties(
   for (const [type, names] of Object.entries(current ?? {}))
     stamp[type] = [...new Set([...(ownEntry(prev, type) ?? []), ...names])].sort();
 
-  // Per logicalId: `gaps` = top-level names whose value was not READ ('' = the whole
-  // resource), `paths` = exact paths of live values not captured (declined / ignored).
+  // Per logicalId: `whole` = its own live model was not read at all; `gaps` = exact paths
+  // of a readGap (unread at that path only, never its ancestors); `uncaptured` = exact paths
+  // of live values not in `recorded` (declined / ignored).
   const recordedKeys = new Set(recorded.map(recordedKey));
+  const modelRead = opts.modelRead === undefined ? undefined : new Set(opts.modelRead);
+  const whole = new Set<string>();
   const gaps = new Map<string, Set<string>>();
-  const paths = new Map<string, Set<string>>();
+  const uncaptured = new Map<string, Set<string>>();
   const add = (m: Map<string, Set<string>>, logicalId: string, v: string): void => {
     const set = m.get(logicalId) ?? new Set<string>();
     set.add(v);
     m.set(logicalId, set);
   };
   for (const f of findings) {
+    if (f.tier === 'readGap' && f.path === '') whole.add(f.logicalId);
+    else if (f.tier === 'readGap' && !f.writeOnly && !f.compareOnly) add(gaps, f.logicalId, f.path);
+    // Without the read set, infer a whole-model miss from the findings. A skipped finding
+    // can also be a child-scan gap on a read parent, which only the read set tells apart.
     if (
-      f.tier === 'skipped' ||
-      f.tier === 'deleted' ||
-      f.modelReadFailed === true ||
-      (f.tier === 'readGap' && f.path === '')
+      modelRead === undefined &&
+      (f.tier === 'skipped' || f.tier === 'deleted' || f.modelReadFailed === true)
     )
-      add(gaps, f.logicalId, '');
-    else if (f.tier === 'readGap' && !f.writeOnly && !f.compareOnly)
-      add(gaps, f.logicalId, topLevelProperty(f.path));
+      whole.add(f.logicalId);
     const undeclaredSide =
       f.tier === 'undeclared' || (f.tier === 'ignored' && f.ignoredFrom === 'undeclared');
-    if (undeclaredSide && !recordedKeys.has(recordedKey(f))) add(paths, f.logicalId, f.path);
+    if (undeclaredSide && !recordedKeys.has(recordedKey(f))) add(uncaptured, f.logicalId, f.path);
   }
   const pending: Record<string, string[]> = {};
   const complete = opts.complete === undefined ? [...typeByLogical.keys()] : [...opts.complete];
@@ -981,26 +989,31 @@ export function buildSchemaProperties(
     if (prevStamp === undefined) continue; // first stamp for the type: today's semantics
     const inCurrent = new Set(cur);
     const known = new Set(prevStamp);
-    const gap = gaps.get(logicalId);
-    const unread = (name: string): boolean => gap?.has('') === true || gap?.has(name) === true;
-    const uncaptured = [...(paths.get(logicalId) ?? [])];
+    const unreadModel =
+      whole.has(logicalId) || (modelRead !== undefined && !modelRead.has(logicalId));
+    // the exact paths this run left uncaptured on this resource (unread or not recorded)
+    const missed = [...(gaps.get(logicalId) ?? []), ...(uncaptured.get(logicalId) ?? [])];
     const keep = new Set<string>();
-    // a name the stamp gains this run: the whole name when its value went unread, else
-    // exactly the uncaptured value paths under it (a recorded or unset child is watched)
+    // A name the stamp gains this run: the whole name only when the resource's own model
+    // went unread, else exactly the missed paths under it (a recorded, unset or correctly
+    // read child is watched as usual).
     for (const name of cur) {
       if (known.has(name)) continue;
-      if (unread(name)) keep.add(name);
-      else for (const u of uncaptured) if (topLevelProperty(u) === name) keep.add(u);
+      if (unreadModel) keep.add(name);
+      else for (const m of missed) if (topLevelProperty(m) === name) keep.add(m);
     }
-    // a previously pending entry: kept verbatim while its property is absent from the
-    // current schema (nothing could be read or decided); otherwise re-tested like above,
-    // restricted to that entry's own value so a sibling path never inherits the exception
+    // A previously pending entry NEVER widens: it stays as is while its property is absent
+    // from the current schema, the model went unread, or its own value (or a container of
+    // it) went uncaptured; otherwise only the narrower missed paths under it survive.
     for (const e of before) {
-      const name = topLevelProperty(e);
-      if (!inCurrent.has(name) || unread(name)) keep.add(e);
-      else
-        for (const u of uncaptured)
-          if (u === e || isPathUnder(u, e) || isPathUnder(e, u)) keep.add(u);
+      if (!inCurrent.has(topLevelProperty(e)) || unreadModel) {
+        keep.add(e);
+        continue;
+      }
+      for (const m of missed) {
+        if (m === e || isPathUnder(e, m)) keep.add(e);
+        else if (isPathUnder(m, e)) keep.add(m);
+      }
     }
     const sorted = [...keep].sort();
     const minimal = sorted.filter((e) => !sorted.some((o) => o !== e && isPathUnder(e, o)));

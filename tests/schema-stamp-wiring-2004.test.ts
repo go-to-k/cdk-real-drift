@@ -173,6 +173,8 @@ describe('#2004 gather stamps only successfully fetched schemas', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const { desired: d } = await gatherFindings('S', 'us-east-1');
     expect(d.schemaPropertiesByType).toEqual({ [OK]: ['Extra', 'Name'] });
+    // own model read + classified: the DescribeType-failed resource is not (#2004 I3)
+    expect(d.modelReadLogicalIds).toEqual(['Ok1', 'Empty1']);
     vi.restoreAllMocks();
     cfn.restore();
     cc.restore();

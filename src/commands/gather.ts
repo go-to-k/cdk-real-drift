@@ -2376,6 +2376,7 @@ export async function gatherFindings(
   // (the pure pipeline inputs + the findings they produced) for offline replay —
   // see src/corpus/record.ts (R63). Account ids are sanitized at record time.
   const corpusDir = process.env[CORPUS_DIR_ENV];
+  const modelRead: string[] = [];
   for (const r of desired.resources) {
     const resourceFindings = await classifyRead(
       cfn,
@@ -2388,6 +2389,11 @@ export async function gatherFindings(
     const read = reads.get(r.logicalId);
     const live = read?.live;
     const schema = schemas.get(r.resourceType);
+    // #2004: the resource's OWN live model was read and classified (the exact complement of
+    // classifyRead's no-physical-id / deleted / not-readable / schema-unavailable exits). A
+    // child-scan or sibling-membership gap on the parent does not unread its model.
+    if (r.physicalId && read && !read.deleted && !read.skippedReason && live && schema)
+      modelRead.push(r.logicalId);
     if (corpusDir && live && schema) {
       await recordCorpusCase(
         corpusDir,
@@ -2402,6 +2408,7 @@ export async function gatherFindings(
     }
   }
   desired.schemaPropertiesByType = schemaPropertiesByType(desired.resources, schemas);
+  desired.modelReadLogicalIds = modelRead;
   return { desired, findings, schemas, liveByLogical: liveModelMap(reads) };
 }
 

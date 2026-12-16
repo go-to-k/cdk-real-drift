@@ -799,6 +799,7 @@ export async function recordStack(p: RecordStackParams): Promise<RecordResult> {
       // later check can tell a property AWS added after this record from an OOB appearance.
       schemaProperties: desired.schemaPropertiesByType,
       templateTypeByLogical: new Map(desired.resources.map((r) => [r.logicalId, r.resourceType])),
+      modelReadLogicalIds: desired.modelReadLogicalIds,
       // declared models so the recordable-generated content hashes (Lambda CodeSha256,
       // Glue ScriptSha256) are stamped with their declared-source fingerprint — a later
       // legit code deploy then voids the stale hash instead of false-surfacing it.

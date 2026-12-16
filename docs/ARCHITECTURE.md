@@ -1042,15 +1042,21 @@ property is absent from the stamp but present in the current schema is tagged
 SDK-override reader key) keeps the confirmed drift, so override types need no
 special case. The stamp always advances; the exception is per RESOURCE
 (`schemaPropertiesPending`, logicalId -> property names or value paths): when the
-stamp gains a name, a complete resource keeps the whole NAME pending if its value went
-unread (the whole resource skipped / deleted / whole-resource readGap / model read
-failed, or a readGap on that property), else exactly the PATHS of values under it that
-were declined or ignored. Those values stay inventory; a correctly-read sibling of the
-same type, a recorded child of the property (compared against its entry) and a child
-that appears later are watched as usual. A property-level readGap on another property
-does not count. A pending entry survives a re-record while its property is absent from
-the current schema; otherwise a record that captures the value (or reads it unset)
-clears it. Map lookups use own keys only, so a logicalId like `constructor` is safe. Nested additions under an existing property are out of scope (the
+stamp gains a name, a complete resource keeps the whole NAME pending only if its OWN
+live model went unread this run (no physical id / deleted / not readable / schema
+unavailable, or a whole-resource readGap; a child-scan gap on a read parent does not
+count), else exactly the PATHS that went uncaptured under it — a readGap's own path
+(never its ancestor) and each declined value. Those values stay inventory; a
+correctly-read sibling of the same type, a recorded child of the property (compared
+against its entry), a correctly-read sibling path and a child that appears later are
+watched as usual. A pending entry never widens: it is kept as is while its property is
+absent from the current schema, the model went unread, or its own value (or a
+container of it) went uncaptured, and otherwise shrinks to the narrower uncaptured
+paths under it, so a record that captures the value (or reads it unset) clears it. An
+IGNORED never-recorded value does not create a pending entry that matters: the existing
+#1078 rule takes its whole resource out of `completeResources`, so every entry-less
+value on that resource is `unrecorded` anyway. Map lookups use own keys only, so a
+logicalId like `constructor` is safe. Nested additions under an existing property are out of scope (the
 stamp is top-level only), as are the `added`-tier and `observedDefaults` mechanisms
 (neither keys on a schema property). An old baseline or an unstamped type keeps the
 pre-#2004 behavior.

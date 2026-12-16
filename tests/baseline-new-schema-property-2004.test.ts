@@ -294,7 +294,9 @@ describe('#2004 buildSchemaProperties (record)', () => {
     const recorded = shape.tier === 'undeclared' ? [entry('Role2', 'Other')] : [];
     const out = build([f], ['Role', 'Role2'], recorded);
     expect(out.schemaProperties?.[ROLE]).toEqual(NEW_ROLE_SCHEMA);
-    expect(out.schemaPropertiesPending).toEqual({ Role2: [NEW] });
+    // a whole-model miss pends the whole name; a readGap pends only its own path (I2)
+    const own = shape.tier === 'readGap' && shape.path !== '' ? shape.path! : NEW;
+    expect(out.schemaPropertiesPending).toEqual({ Role2: [own] });
     // not in the complete set written this run -> nothing pending
     expect(build([f], ['Role'], recorded).schemaPropertiesPending).toBeUndefined();
   });
@@ -467,6 +469,79 @@ describe('#2004 buildSchemaProperties (record)', () => {
   it('with nothing known writes no field (old-shaped files stay byte-identical)', () => {
     expect(buildSchemaProperties(undefined, [], [], undefined)).toEqual({});
     expect(buildSchemaProperties({}, [], [], undefined, { typeByLogical: new Map() })).toEqual({});
+  });
+});
+
+describe('#2004 pending invariants: never wider than what went uncaptured', () => {
+  const NEW = 'MaxSigninSessionDuration';
+  const TYPES = new Map([['Role', ROLE]]);
+  const stamped = (pendingPaths?: string[]): BaselineFile =>
+    baseline({
+      schemaProperties: { [ROLE]: NEW_ROLE_SCHEMA },
+      ...(pendingPaths && { schemaPropertiesPending: { Role: pendingPaths } }),
+    });
+  const run = (findings: Finding[], previous: BaselineFile, modelRead: string[] = ['Role']) =>
+    buildSchemaProperties(CURRENT, findings, [], previous, {
+      typeByLogical: TYPES,
+      complete: ['Role'],
+      modelRead,
+    }).schemaPropertiesPending;
+
+  it('I1: a pending P.B never widens to P when the parent P is left unrecorded', () => {
+    const p = stamped([`${NEW}.B`]);
+    const pending = run([undeclared({ path: NEW })], p);
+    expect(pending).toEqual({ Role: [`${NEW}.B`] });
+    // so P itself (and a later P.C) is confirmed drift, only P.B stays inventory
+    const b = baseline({ ...stamped(), schemaPropertiesPending: pending! });
+    const [whole, pc, pb] = applyBaseline(
+      [
+        undeclared({ path: NEW }),
+        undeclared({ path: `${NEW}.C` }),
+        undeclared({ path: `${NEW}.B` }),
+      ],
+      b,
+      { currentSchemaProperties: CURRENT }
+    );
+    expect(whole!.note).toBe('appeared since record');
+    expect(pc!.note).toBe('appeared since record');
+    expect(pb!.newSchemaProperty).toBe(true);
+  });
+
+  it('I1: a pending entry may shrink to the narrower uncaptured paths under it', () => {
+    const p = stamped([NEW]);
+    expect(run([undeclared({ path: `${NEW}.X` })], p)).toEqual({ Role: [`${NEW}.X`] });
+    expect(run([], p)).toBeUndefined(); // read, nothing uncaptured -> cleared
+  });
+
+  it('I2: a readGap on P[0].A pends only P[0].A, so a change to P[1].B is drift', () => {
+    const gap: Finding = {
+      tier: 'readGap',
+      logicalId: 'Role',
+      resourceType: ROLE,
+      path: `${NEW}[0].A`,
+    };
+    const pending = run([gap], baseline());
+    expect(pending).toEqual({ Role: [`${NEW}[0].A`] });
+    const b = baseline({ ...stamped(), schemaPropertiesPending: pending! });
+    const [p1] = applyBaseline([undeclared({ path: `${NEW}[1].B` })], b, {
+      currentSchemaProperties: CURRENT,
+    });
+    expect(p1!.note).toBe('appeared since record');
+    // a readGap on an ancestor of an existing pending entry keeps that entry, not the ancestor
+    expect(run([{ ...gap, path: NEW }], stamped([`${NEW}.B`]))).toEqual({ Role: [`${NEW}.B`] });
+  });
+
+  it('I3: a child-scan skipped gap on a READ parent does not pend the whole name', () => {
+    const scan: Finding = {
+      tier: 'skipped',
+      logicalId: 'Role',
+      resourceType: ROLE,
+      path: '',
+      note: 'added-resource scan: ThrottlingException',
+    };
+    expect(run([scan], baseline())).toBeUndefined();
+    // the same finding on a resource whose own model was NOT read does
+    expect(run([scan], baseline(), [])).toEqual({ Role: [NEW] });
   });
 });
 
