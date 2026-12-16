@@ -15,7 +15,14 @@ import { TAG_PROPERTY_NAMES } from './cc-api-strip.js';
 // the entry only mutes the never-declared/never-decided first sighting). R66
 // entries were all OBSERVED on real default-config stacks during dogfooding.
 export const KNOWN_DEFAULTS: Record<string, Record<string, unknown>> = {
-  'AWS::IAM::Role': { MaxSessionDuration: 3600, Path: '/', Description: '' },
+  // #2004: MaxSigninSessionDuration is a later schema addition; a role that never set it reads
+  // back 3600 (the documented 1-hour minimum), live-confirmed on a 2024 role never touched.
+  'AWS::IAM::Role': {
+    MaxSessionDuration: 3600,
+    MaxSigninSessionDuration: 3600,
+    Path: '/',
+    Description: '',
+  },
   // A DeliveryStream that declares no source configuration reads back DeliveryStreamType
   // "DirectPut" (the service default). CloudFormation requires declaring the type whenever a
   // Kinesis/MSK source configuration is present, so the undeclared case is always DirectPut —
@@ -1215,6 +1222,9 @@ export const KNOWN_DEFAULTS: Record<string, Record<string, unknown>> = {
     // the same BackupRetentionPeriod: 1. Equality-gated: a longer retention the user sets
     // (or later changes out of band) is not 1, so it still surfaces.
     BackupRetentionPeriod: 1,
+    // #2004: a later schema addition; every cluster in a VPC reads true. Turning it off
+    // (internet access gateway mode) is an explicit opt-out, surfaced via MEANINGFUL_WHEN_OFF.
+    EnableVPCNetworking: true,
   },
   'AWS::Neptune::DBInstance': {
     AutoMinorVersionUpgrade: true,

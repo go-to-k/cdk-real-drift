@@ -341,6 +341,11 @@ const MEANINGFUL_WHEN_OFF: Record<string, Record<string, (ctx: OffStateContext) 
       if (typeof engine === 'string' && engine.startsWith('aurora')) return false;
       return notRestored('SnapshotIdentifier', 'SourceDBClusterIdentifier')(ctx);
     },
+    // #2004: every cluster is created inside a VPC (the KNOWN_DEFAULTS true pin); turning VPC
+    // networking off (internet access gateway + IAM master auth) is an explicit act that
+    // isTrivialEmpty would swallow — live-proven invisible before this entry. A restore may
+    // inherit the source's setting, so gate it like AutoMinorVersionUpgrade.
+    EnableVPCNetworking: notRestored('SnapshotIdentifier', 'SourceDBClusterIdentifier'),
   },
   // A Neptune DBInstance has no instance-level restore source (only AWS::Neptune::DBCluster
   // restores from a snapshot; its member instances are always CREATED fresh and read the flag
