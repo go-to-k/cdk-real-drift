@@ -15,8 +15,9 @@ import { TAG_PROPERTY_NAMES } from './cc-api-strip.js';
 // the entry only mutes the never-declared/never-decided first sighting). R66
 // entries were all OBSERVED on real default-config stacks during dogfooding.
 export const KNOWN_DEFAULTS: Record<string, Record<string, unknown>> = {
-  // #2004: MaxSigninSessionDuration is a later schema addition; a role that never set it reads
-  // back 3600 (the documented 1-hour minimum), live-confirmed on a 2024 role never touched.
+  // #2004: MaxSigninSessionDuration is a later schema addition. Unset, it follows the role's
+  // MaxSessionDuration; classifyResource derives it from the live sibling, and 3600 is only the
+  // fallback when that sibling is not read.
   'AWS::IAM::Role': {
     MaxSessionDuration: 3600,
     MaxSigninSessionDuration: 3600,

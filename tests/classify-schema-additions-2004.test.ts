@@ -50,6 +50,17 @@ const role = (live: Record<string, unknown>) =>
   );
 
 describe('#2004 AWS::IAM::Role MaxSigninSessionDuration', () => {
+  it('an unset value follows MaxSessionDuration (10800 role folds)', () => {
+    const findings = role({ MaxSessionDuration: 10800, MaxSigninSessionDuration: 10800 });
+    expect(tier(findings, 'undeclared')).toEqual(['MaxSessionDuration']);
+    expect(tier(findings, 'atDefault')).toContain('MaxSigninSessionDuration');
+  });
+
+  it('a sign-in duration diverging from MaxSessionDuration surfaces, even at 3600', () => {
+    const findings = role({ MaxSessionDuration: 10800, MaxSigninSessionDuration: 3600 });
+    expect(tier(findings, 'undeclared')).toContain('MaxSigninSessionDuration');
+  });
+
   it('an undeclared 3600 folds atDefault (clean deploy and old baselines stay clean)', () => {
     const findings = role({ MaxSigninSessionDuration: 3600 });
     expect(tier(findings, 'undeclared')).toEqual([]);
@@ -86,7 +97,13 @@ const cluster = (live: Record<string, unknown>, declared: Record<string, unknown
       StorageEncrypted: true,
       ...live,
     },
-    emptySchema(['MasterUserPassword'])
+    // The real registry schema marks the restore sources and the express switch writeOnly.
+    emptySchema([
+      'MasterUserPassword',
+      'SnapshotIdentifier',
+      'SourceDBClusterIdentifier',
+      'WithExpressConfiguration',
+    ])
   );
 
 describe('#2004 AWS::RDS::DBCluster EnableVPCNetworking', () => {
@@ -115,5 +132,45 @@ describe('#2004 AWS::RDS::DBCluster EnableVPCNetworking', () => {
       { SnapshotIdentifier: 'arn:aws:rds:ap-northeast-1:123456789012:cluster-snapshot:s' }
     );
     expect(tier(findings, 'undeclared')).not.toContain('EnableVPCNetworking');
+  });
+});
+
+describe('#2004 express-configuration Aurora cluster', () => {
+  // A barest `WithExpressConfiguration: true` cluster, live read (ap-northeast-1).
+  const expressLive = {
+    Engine: 'aurora-postgresql',
+    EnableVPCNetworking: false,
+    EnableInternetAccessGateway: true,
+    EnableIAMDatabaseAuthentication: true,
+    MasterUsername: 'postgres',
+    ServerlessV2ScalingConfiguration: {
+      SecondsUntilAutoPause: 300,
+      MinCapacity: 0,
+      MaxCapacity: 16,
+    },
+  };
+  const express = (live: Record<string, unknown>) =>
+    classifyResource(
+      {
+        logicalId: 'Cluster',
+        resourceType: 'AWS::RDS::DBCluster',
+        physicalId: 'cdkrdlive2004d-cluster',
+        declared: { Engine: 'aurora-postgresql', WithExpressConfiguration: true },
+      },
+      live,
+      emptySchema(['WithExpressConfiguration'])
+    );
+
+  it('a clean express deploy has zero undeclared findings', () => {
+    expect(tier(express(expressLive), 'undeclared')).toEqual([]);
+  });
+
+  it('an out-of-band move into a VPC on an express cluster surfaces', () => {
+    const findings = express({
+      ...expressLive,
+      EnableVPCNetworking: true,
+      EnableInternetAccessGateway: false,
+    });
+    expect(tier(findings, 'undeclared')).toEqual(['EnableVPCNetworking']);
   });
 });
