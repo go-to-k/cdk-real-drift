@@ -40,7 +40,7 @@ export interface Finding {
   // the registry schema the baseline was recorded against (`BaselineFile.schemaProperties`)
   // and IS in the current one: AWS added the property to the type's schema after the
   // record and Cloud Control began returning it, so the value only became READABLE — it is
-  // not an out-of-band change. Inventory to review and record, never confirmed drift.
+  // not an out-of-band change. Inventory to review; the next record records it automatically.
   newSchemaProperty?: boolean;
   // declared tier only (R78): for a drift INSIDE an identity-keyed attribute bag
   // (ELB Load/TargetGroupAttributes) this is the Key of the changed attribute. The
@@ -252,6 +252,13 @@ export interface SchemaInfo {
   // Optional: set by parseSchema only — EMPTY (DescribeType failure) and revived corpus
   // schemas leave it undefined, and such a type is never stamped.
   propertyNames?: string[];
+  // #2004: the schema's NESTED property paths (depth >= 2, dotted, `*` for an array item,
+  // $ref resolved; a `<path>.**` boundary marker where a free-form map or an unexpanded
+  // recursive $ref ends the schema's knowledge), sorted. `record` stamps them per type
+  // (`schemaPropertyPaths`) so a sub-property AWS added under an EXISTING property is told
+  // from an out-of-band appearance. Same "real schema body only" rule as propertyNames, and
+  // left undefined above MAX_STAMPED_NESTED_PATHS.
+  propertyPaths?: string[];
 }
 
 export interface ResolverContext {

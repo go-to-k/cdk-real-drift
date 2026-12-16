@@ -88,7 +88,7 @@ describe('#2004 record writes the stamp (recordStack -> writeBaseline)', () => {
   });
 
   it('stamps desired.schemaPropertiesByType and prunes a type that left the template', async () => {
-    const d = desired();
+    const d = desired({ schemaPropertyPathsByType: { [ROLE]: ['Policies.*.PolicyName'] } });
     await writeBaselineFile({
       schemaVersion: 2,
       stackName: d.stackName,
@@ -114,6 +114,7 @@ describe('#2004 record writes the stamp (recordStack -> writeBaseline)', () => {
     );
     expect(raw.schemaProperties).toEqual({ [ROLE]: ['MaxSigninSessionDuration', 'RoleName'] });
     expect(raw.schemaPropertiesPending).toBeUndefined();
+    expect(raw.schemaPropertyPaths).toEqual({ [ROLE]: ['Policies.*.PolicyName'] });
   });
 });
 
@@ -157,7 +158,12 @@ describe('#2004 gather stamps only successfully fetched schemas', () => {
       ],
     });
     cfn.on(DescribeTypeCommand, { TypeName: OK }).resolves({
-      Schema: JSON.stringify({ properties: { Name: { type: 'string' }, Extra: {} } }),
+      Schema: JSON.stringify({
+        properties: {
+          Name: { type: 'string' },
+          Extra: { type: 'object', properties: { Sub: {} } },
+        },
+      }),
     });
     cfn.on(DescribeTypeCommand, { TypeName: FAIL }).rejects(new Error('ThrottlingException'));
     cfn.on(DescribeTypeCommand, { TypeName: EMPTY_BODY }).resolves({});
@@ -173,8 +179,7 @@ describe('#2004 gather stamps only successfully fetched schemas', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const { desired: d } = await gatherFindings('S', 'us-east-1');
     expect(d.schemaPropertiesByType).toEqual({ [OK]: ['Extra', 'Name'] });
-    // own model read + classified: the DescribeType-failed resource is not (#2004 I3)
-    expect(d.modelReadLogicalIds).toEqual(['Ok1', 'Empty1']);
+    expect(d.schemaPropertyPathsByType).toEqual({ [OK]: ['Extra.Sub'] });
     vi.restoreAllMocks();
     cfn.restore();
     cc.restore();

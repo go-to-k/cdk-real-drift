@@ -35,10 +35,11 @@ import { emitJsonArray, type IgnoreJson, stackLabel } from './verb-json.js';
 // it — `ignore --yes` then appended a duplicate, logicalId-form rule. Mirrors the
 // opts check.ts / stack-actions.ts / interactive-resolve.ts already build.
 export function ignoreApplyBaselineOpts(
-  desired: Pick<Desired, 'resources' | 'schemaPropertiesByType'>
+  desired: Pick<Desired, 'resources' | 'schemaPropertiesByType' | 'schemaPropertyPathsByType'>
 ): ApplyBaselineOptions {
   return {
     currentSchemaProperties: desired.schemaPropertiesByType, // #2004
+    currentSchemaPropertyPaths: desired.schemaPropertyPathsByType,
     declaredByLogical: declaredKeysByLogical(desired.resources),
     constructPathByLogical: constructPathsByLogical(desired.resources),
     physicalIdByLogical: physicalIdsByLogical(desired.resources),

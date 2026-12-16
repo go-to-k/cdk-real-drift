@@ -103,7 +103,7 @@ const tierTag = (f: Finding): string =>
     ? 'CFn-declared'
     : f.tier === 'added'
       ? `added resource · live-only${f.unrecorded ? ' · unrecorded' : ''}`
-      : `CFn-undeclared · live-only${f.unrecorded ? ' · unrecorded' : ''}${f.newSchemaProperty ? ' · new schema property' : ''}`;
+      : `CFn-undeclared · live-only${f.unrecorded ? ' · unrecorded' : ''}${f.newSchemaProperty ? ' · new schema property (recorded with any record)' : ''}`;
 
 // Show `attributeKey` (e.g. `LoadBalancerAttributes[idle_timeout.timeout_seconds]`)
 // so ELB attribute-bag rows are distinguishable in the picker — without it the bag's
@@ -194,6 +194,7 @@ export const baselineOpts = (p: Pick<ResolveParams, 'desired'>): ApplyBaselineOp
   allLogicalIds: p.desired.resources.map((r) => r.logicalId),
   // #2004: a property AWS added to the schema after the record stays inventory.
   currentSchemaProperties: p.desired.schemaPropertiesByType,
+  currentSchemaPropertyPaths: p.desired.schemaPropertyPathsByType,
 });
 
 /**
@@ -606,6 +607,8 @@ async function perFinding(p: ResolveParams, decidable: Finding[]): Promise<SubRe
       yes: p.yes,
       interactive: true,
       preselectedKeys,
+      // #2004: a new-schema value the user chose to revert / ignore here is not auto-recorded
+      notAutoRecordKeys: new Set([...groups.revert, ...groups.ignore].map((f) => recordedKey(f))),
     });
   }
   // revert (AWS, last): pass ONLY the chosen findings; autoSelectAll skips the op

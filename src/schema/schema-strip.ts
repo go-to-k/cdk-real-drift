@@ -378,11 +378,20 @@ function variantBranches(node: SchemaNode): SchemaNode[] {
 // INLINE node with no name to dedupe on, so a plain depth cap breaks any pathological
 // nesting cheaply — real schemas nest only a handful deep.
 const MAX_VARIANT_DEPTH = 30;
-function collectDefaultPaths(
+// The shared walk of the path collectors below: visit every schema node reachable from the
+// top-level `properties`, with its dotted path. A local `#/definitions/...` $ref is resolved
+// (the visitor sees the RESOLVED node at the ref's path); the per-branch `seen` ref-set breaks
+// recursive definitions (a $ref cannot expand inside its own descent). `properties` add a
+// `.<name>` segment, array `items` a `*` segment, and `oneOf`/`anyOf`/`allOf` variant
+// branches are descended at the SAME path (a transparent wrapper, #1069) under a depth cap.
+// `patternProperties` / `additionalProperties` are never descended: their keys are open.
+function walkSchemaNodes(
   definitions: Record<string, SchemaNode>,
-  properties: Record<string, SchemaNode>
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
+  properties: Record<string, SchemaNode>,
+  visit: (node: SchemaNode, path: string) => void,
+  // called with the path of a $ref the cycle guard refused to expand (the node is unvisited)
+  onCycle?: (path: string) => void
+): void {
   const walk = (
     node: SchemaNode | undefined,
     path: string,
@@ -392,21 +401,81 @@ function collectDefaultPaths(
     if (!node || typeof node !== 'object' || depth > MAX_VARIANT_DEPTH) return;
     if (node.$ref) {
       const name = node.$ref.replace('#/definitions/', '');
-      if (seen.has(name)) return; // recursive definition — stop
+      if (seen.has(name)) {
+        onCycle?.(path); // recursive definition — stop
+        return;
+      }
       walk(definitions[name], path, new Set(seen).add(name), depth);
       return;
     }
-    if ('default' in node && path) out[path] = node.default;
+    visit(node, path);
     if (node.properties)
       for (const [k, child] of Object.entries(node.properties))
         walk(child, path ? `${path}.${k}` : k, seen, depth);
     if (node.items) walk(node.items, path ? `${path}.*` : '*', seen, depth);
-    // A oneOf/anyOf/allOf branch applies at the SAME path (transparent wrapper) — do
-    // NOT add a segment; the depth guard bounds nested allOf recursion (#1069).
     for (const branch of variantBranches(node)) walk(branch, path, seen, depth + 1);
   };
   for (const [k, child] of Object.entries(properties)) walk(child, k, new Set(), 0);
+}
+
+function collectDefaultPaths(
+  definitions: Record<string, SchemaNode>,
+  properties: Record<string, SchemaNode>
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  walkSchemaNodes(definitions, properties, (node, path) => {
+    if ('default' in node && path) out[path] = node.default;
+  });
   return out;
+}
+
+// #2004: the NESTED property paths of the schema (depth >= 2, dotted, `*` for an array
+// item), for `record` to stamp per type (`schemaPropertyPaths`) so a later check can tell a
+// sub-property AWS added under an EXISTING property from an out-of-band appearance. A path
+// is listed only when its last segment is a property NAME (a bare `P.*` item node adds
+// nothing an array property does not already imply).
+//
+// Where the schema's knowledge of a path ENDS, a BOUNDARY marker `<path>.**` is listed
+// (SCHEMA_PATH_BOUNDARY), and no value under it is ever "new":
+//  - an open object in ANY branch at that path — `patternProperties`, `additionalProperties`
+//    true or a schema, or a bare `type: object` with no `properties`: its keys are user data,
+//    even where another `oneOf` branch lists a fixed property of the same name;
+//  - a recursive `$ref` the cycle guard did not expand: its contents are listed once, above
+//    it, so a later schema that expands it one level further (inlines a copy) cannot make an
+//    existing value below it look new. A property AWS adds there is not detected (it stays
+//    drift), a documented limit.
+export const SCHEMA_PATH_BOUNDARY = '**';
+function collectNestedPropertyPaths(
+  definitions: Record<string, SchemaNode>,
+  properties: Record<string, SchemaNode>
+): string[] {
+  const out = new Set<string>();
+  const boundary = (path: string): void => {
+    out.add(`${path}.${SCHEMA_PATH_BOUNDARY}`);
+  };
+  walkSchemaNodes(
+    definitions,
+    properties,
+    (node, path) => {
+      if (path.includes('.') && !path.endsWith('*')) out.add(path);
+      const hasProps = node.properties !== undefined && Object.keys(node.properties).length > 0;
+      const objectTyped = Array.isArray(node.type)
+        ? (node.type as unknown[]).includes('object')
+        : node.type === 'object';
+      const openMap =
+        (node.patternProperties !== undefined && Object.keys(node.patternProperties).length > 0) ||
+        node.additionalProperties === true ||
+        (typeof node.additionalProperties === 'object' && node.additionalProperties !== null) ||
+        // a bare object (no `properties`, no variant branch carrying them) is open too
+        (objectTyped && !hasProps && variantBranches(node).length === 0);
+      if (openMap) boundary(path);
+    },
+    (path) => {
+      if (path.includes('.') && !path.endsWith('*')) out.add(path);
+      boundary(path);
+    }
+  );
+  return [...out].sort();
 }
 
 // Collect the dotted paths of arrays the schema marks `insertionOrder: false` (AWS
@@ -515,19 +584,7 @@ function collectFreeFormMapPaths(
   const out: string[] = [];
   const isObjectSchema = (v: boolean | SchemaNode | undefined): v is SchemaNode =>
     typeof v === 'object' && v !== null;
-  const walk = (
-    node: SchemaNode | undefined,
-    path: string,
-    seen: ReadonlySet<string>,
-    depth: number
-  ): void => {
-    if (!node || typeof node !== 'object' || depth > MAX_VARIANT_DEPTH) return;
-    if (node.$ref) {
-      const name = node.$ref.replace('#/definitions/', '');
-      if (seen.has(name)) return; // recursive — stop
-      walk(definitions[name], path, new Set(seen).add(name), depth);
-      return;
-    }
+  walkSchemaNodes(definitions, properties, (node, path) => {
     const hasFixedProps = node.properties && Object.keys(node.properties).length > 0;
     const isMap =
       node.type === 'object' &&
@@ -544,16 +601,16 @@ function collectFreeFormMapPaths(
     // record; a change after record surfaces as drift; still revertable via path shape).
     const lastSeg = path.split('.').at(-1);
     if (isMap && path && lastSeg !== 'Tags') out.push(path);
-    if (node.properties)
-      for (const [k, child] of Object.entries(node.properties))
-        walk(child, path ? `${path}.${k}` : k, seen, depth);
-    if (node.items) walk(node.items, path ? `${path}.*` : '*', seen, depth);
-    // Descend variant branches at the SAME path (transparent wrapper) — a free-form map
-    // declared inside a oneOf/anyOf/allOf branch is otherwise missed (#1069).
-    for (const branch of variantBranches(node)) walk(branch, path, seen, depth + 1);
-  };
-  for (const [k, child] of Object.entries(properties)) walk(child, k, new Set(), 0);
+  });
   return [...new Set(out)].sort();
+}
+
+// #2004: the largest nested-path list stamped into a baseline per type. Real schemas measured
+// at 4-1,203 paths (IAM Role 4, RDS DBCluster 18, S3 Bucket 226, WAFv2 WebACL 600,
+// MediaLive Channel 1,203) except QuickSight Analysis / Dashboard at ~27,000.
+export const MAX_STAMPED_NESTED_PATHS = 2000;
+function nestedPathsWithinCap(paths: string[]): { propertyPaths?: string[] } {
+  return paths.length <= MAX_STAMPED_NESTED_PATHS ? { propertyPaths: paths } : {};
 }
 
 /** Exported for unit testing without an AWS call. */
@@ -646,6 +703,12 @@ export function parseSchema(schemaJson: string): SchemaInfo {
       typeof schema.properties === 'object' && {
         propertyNames: Object.keys(schema.properties).sort(),
       }),
+    // #2004: the nested property paths, under the same real-schema-body rule, and only up to
+    // MAX_STAMPED_NESTED_PATHS (QuickSight Analysis / Dashboard expand to ~27,000 paths,
+    // ~5 MB a type): such a type is not nested-stamped and keeps today's nested drift.
+    ...(schema.properties !== null &&
+      typeof schema.properties === 'object' &&
+      nestedPathsWithinCap(collectNestedPropertyPaths(definitions, schema.properties))),
     hasHandlers,
   };
 }

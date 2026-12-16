@@ -213,3 +213,20 @@ describe('#761 Bug B — record sees the ignore rules written earlier in the sam
     expect(recordFindingsCall).toBeDefined();
   });
 });
+
+describe('#2004 per-finding: values sent to revert / ignore are not auto-recorded', () => {
+  it('record Y + revert X + ignore Z → recordStack gets X and Z as notAutoRecordKeys', async () => {
+    const recordMe: Finding = { ...undeclaredDrift, logicalId: 'B', path: 'ObjectLockEnabled' };
+    const revertMe: Finding = { ...undeclaredDrift, logicalId: 'R', path: 'OwnershipControls' };
+    const ignoreMe: Finding = { ...undeclaredDrift, logicalId: 'R', path: 'Tags' };
+    vi.mocked(select).mockResolvedValueOnce('per-finding');
+    vi.mocked(actionPicker).mockResolvedValueOnce(['record', 'revert', 'ignore']);
+
+    await resolveInteractively(params([recordMe, revertMe, ignoreMe]));
+
+    expect(recordStack).toHaveBeenCalledTimes(1);
+    const arg = vi.mocked(recordStack).mock.calls[0]![0];
+    expect([...arg.preselectedKeys!]).toEqual(['B::ObjectLockEnabled']);
+    expect([...arg.notAutoRecordKeys!].sort()).toEqual(['R::OwnershipControls', 'R::Tags']);
+  });
+});

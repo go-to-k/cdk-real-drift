@@ -986,7 +986,8 @@ replace it — lives in [why-a-baseline-file.md](why-a-baseline-file.md).
   "observedDefaults": [ { "logicalId", "resourceType", "path" }, ... ],
   "enumeratedParents": [ { "logicalId", "resourceType" }, ... ],
   "schemaProperties": { "<resourceType>": [ "<top-level schema property>", ... ] },
-  "schemaPropertiesPending": { "<logicalId>": [ "<property or value path not yet captured>" ] } }
+  "schemaPropertiesPending": { "<logicalId>": [ "<value path>" ] },  // legacy 0.32.0, read only
+  "schemaPropertyPaths": { "<resourceType>": [ "<nested schema path, e.g. A.B or A.*.B>", ... ] } }
 ```
 
 `observedDefaults` (additive, optional — #1637) records the CURATED top-level paths
@@ -1064,26 +1065,74 @@ property is absent from the stamp but present in the current schema is tagged
 `unrecorded` + `newSchemaProperty` with the note `new schema property, not yet recorded`
 — inventory, not `--fail` drift. A key in NEITHER schema (a cdkrd-synthesized or
 SDK-override reader key) keeps the confirmed drift, so override types need no
-special case. The stamp always advances; the exception is per RESOURCE
-(`schemaPropertiesPending`, logicalId -> property names or value paths): when the
-stamp gains a name, a complete resource keeps the whole NAME pending only if its OWN
-live model went unread this run (no physical id / deleted / not readable / schema
-unavailable, or a whole-resource readGap; a child-scan gap on a read parent does not
-count), else exactly the PATHS that went uncaptured under it — a readGap's own path
-(never its ancestor) and each declined value. Those values stay inventory; a
-correctly-read sibling of the same type, a recorded child of the property (compared
-against its entry), a correctly-read sibling path and a child that appears later are
-watched as usual. A pending entry never widens: it is kept as is while its property is
-absent from the current schema, the model went unread, or its own value (or a
-container of it) went uncaptured, and otherwise shrinks to the narrower uncaptured
-paths under it, so a record that captures the value (or reads it unset) clears it. An
-IGNORED never-recorded value does not create a pending entry that matters: the existing
-#1078 rule takes its whole resource out of `completeResources`, so every entry-less
-value on that resource is `unrecorded` anyway. Map lookups use own keys only, so a
-logicalId like `constructor` is safe. Nested additions under an existing property are out of scope (the
-stamp is top-level only), as are the `added`-tier and `observedDefaults` mechanisms
-(neither keys on a schema property). An old baseline or an unstamped type keeps the
+special case.
+
+**Auto-record.** A value flagged `newSchemaProperty` is a pre-existing AWS-assigned value,
+not a user decision, so `record` ALWAYS records it: every path that writes the baseline
+goes through `recordStack`, which computes the flagged keys (`newSchemaPropertyKeys`) and
+adds them to the record verb's multiselect, check's menu record and check's per-finding
+picker (where the row is tagged "recorded with any record"). They are never offered as a
+declinable row; the multiselect header, the Yes/No prompt and a
+`+N new schema property value(s) recorded automatically` note (per-finding picker and
+`--yes`) disclose their count. A value the per-finding picker sends to revert or ignore in
+the same run is not auto-recorded (recording the pre-revert value would read as reverse
+drift). `ignore` keeps one out of the baseline. A non-interactive `record` without `--yes`
+still refuses even when only new-schema values are present: no baseline is written
+without consent. After a record both stamps advance to the union of the previous and the
+current schema UNCONDITIONALLY, with no per-resource or per-path exception.
+
+Accepted limits. (1) A real out-of-band change made between AWS's schema addition and the
+next `record` is recorded by it; before that record it is visible as new-schema inventory,
+which is the review point. (2) A resource whose model went unread at record (no physical
+id, deleted, not readable, schema unavailable): when OTHER resources of the type were read,
+the type's schema was fetched and the stamp advanced, so the unread resource's new values
+read as "appeared since record" drift on the next check (the safe direction). When EVERY
+resource of the type was unread, gather never fetches the type's schema, the stamp does not
+advance, and the values stay new-schema inventory until a record reads them. Map lookups use own keys only, so a logicalId
+like `constructor` is safe. The `added`-tier and `observedDefaults` mechanisms are out of
+scope (neither keys on a schema property). An old baseline or an unstamped type keeps the
 pre-#2004 behavior.
+
+**Legacy `schemaPropertiesPending`.** 0.32.0 kept a per-resource exception for new values a
+record left uncaptured. The key is still accepted (validated) on load, and an entry-less
+value at an entry's exact path or below it stays new-schema inventory, so an old baseline
+does not turn red; a `*` step is never honoured. It is never written: the next `record`
+records those values and drops the key. That record drops it even for a resource whose
+model it could not read, so such a value surfaces as "appeared since record" on the
+following check (the same accepted cost as an unread model above).
+
+**Nested schema paths.** AWS also adds sub-properties under an EXISTING property
+(Aurora `ServerlessV2ScalingConfiguration.SecondsUntilAutoPause`). `record` therefore
+also stamps `schemaPropertyPaths`: per type, the NESTED property paths of the schema
+(depth >= 2, dotted, `*` for an array item; `SchemaInfo.propertyPaths`, built by the
+same `$ref`-resolving, cycle-guarded schema walk as the default / free-form-map
+collectors in `schema-strip.ts`). Where the schema's knowledge of a path ends, the list
+carries a boundary marker `<path>.**`: at an open object (`patternProperties`,
+`additionalProperties` true or a schema, or a bare `type: object` with no `properties`)
+in ANY `oneOf` / `anyOf` / `allOf` branch at that path, and at a recursive `$ref` the
+cycle guard did not expand. A schema above
+`MAX_STAMPED_NESTED_PATHS` (2,000; only QuickSight Analysis / Dashboard measured above
+it, at ~27,000) is not nested-stamped. The stamp follows the same union / carry-over /
+prune / omit-when-empty rules as `schemaProperties`. On check, a finding path maps to a
+schema path (`[Key=x]` / `[0]` -> `*`); walking its ancestor-or-self schema paths from
+the top, a path of depth >= 2 absent from the type's nested stamp and present in
+`currentSchemaPropertyPaths` makes the value new-schema inventory exactly as above, and
+the walk stops at a boundary marker in EITHER list. So a path the current schema does not
+know (a free-form map key, even one named like a fixed property of another branch) is
+never new, a finding the classifier flagged `freeFormKey` is never nested-new, and a
+schema that later expands a recursive definition one level further (an inlined copy)
+cannot make an existing value below the stamped boundary look new. A type without a
+nested stamp (a baseline written before it) keeps the nested drift.
+
+Every membership test reads Sets built once per type and per resource (recorded entries
+are indexed too), so a check costs O(path depth) per finding.
+
+Known limits, all on the safe side (the value stays drift): a property AWS adds below a
+recursive definition's first expansion, below a structured map value
+(`additionalProperties: { "$ref": ... }`), or below an object that has fixed properties
+and also accepts map keys, is not detected as new. **Forward compatibility:** a baseline
+recorded by this version carries `schemaPropertyPaths`, which 0.32.0 rejects as an
+unknown key, so a CI that pins an older cdkrd must be upgraded together.
 
 `accountId` is in the **filename**, not just a field (R21): the same stack name
 deployed to dev + prod (the very common `env: { account: PERSONAL || SHARED }` CDK

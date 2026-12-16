@@ -754,10 +754,20 @@ The table of every drift kind and its section label is up in
   Once a resource is fully snapshotted, a value that _appears_ later is real drift
   (`appeared since record`) — and the same applies to a whole out-of-band-created
   child resource once its parent's child inventory is recorded. A property AWS
-  added to the resource type's CloudFormation schema after your `record` (so its
+  added to the resource type's CloudFormation schema after your `record` — a new
+  top-level property, or a new sub-property under an existing one (so its
   value only became readable) is the exception: it is listed as potential drift
   noted `new schema property, not yet recorded` (`newSchemaProperty: true` in `--json`)
-  until you record it.
+  until your next `record`, which records it automatically (it is an AWS-assigned value,
+  not a choice, so the record picker does not offer it as a row; `ignore` still works).
+  A real out-of-band change made after AWS added the property and before that `record`
+  is recorded by it, so review the new-schema inventory before recording. If a resource
+  could not be read during that `record` while others of its type were, its new value is
+  not captured and shows as `appeared since record` on the next check (if no resource of
+  the type was read, it stays new-schema inventory until a record reads one). Baselines record the schema
+  they were taken against (`schemaProperties` / `schemaPropertyPaths`), so a CI that
+  pins an older cdkrd must be upgraded together with the one that records (0.32.0
+  rejects `schemaPropertyPaths` as an unknown key).
 - **`↳` origin hint**: when a finding's live value has a recognizable external
   source — e.g. the CloudWatch Application Signals / Lambda Insights
   auto-instrumentation footprint (an added Insights layer + tracer execution
