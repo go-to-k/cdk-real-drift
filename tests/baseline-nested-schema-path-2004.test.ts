@@ -498,10 +498,10 @@ describe('#2004 nested: top-level and nested parity', () => {
 describe('#2004 nested: applyBaseline stays linear on a large stack', () => {
   // Doubling the whole input (resources and their findings, recorded entries, the stamp and
   // current-schema sizes, and one HOT resource whose findings and pending list both grow)
-  // must roughly double the time. A per-finding scan of the stamp, the current schema,
-  // `recorded` or a resource's pending list multiplies two doubled sizes, so it shows up as
-  // ~4x; the bound is 3x on the fastest of several runs, plus an absolute bound on the small
-  // case, which a scan that grows slower than that still exceeds.
+  // must roughly double the time. A per-finding scan of the stamp, the current schema or a
+  // resource's pending list multiplies two doubled sizes, so it shows up as ~4x; the bound is
+  // 3x on the fastest of several runs. (A scan of `recorded` stays under 3x at this size and
+  // is not caught; an absolute time bound was tried and is host-dependent, so it is not used.)
   const fixture = (k: number) => {
     const TYPES = 5;
     const STAMP = 2000 * k;
@@ -573,8 +573,5 @@ describe('#2004 nested: applyBaseline stays linear on a large stack', () => {
     expect(two.out).toHaveLength(10_000 + 2000); // the recorded half is suppressed
     expect(two.ms).toBeLessThan(2000);
     expect(two.ms / one.ms).toBeLessThan(3);
-    // absolute bound on the small case (~15 ms measured; a per-finding scan of `recorded`
-    // measured ~80 ms), with margin for a slower CI host
-    expect(one.ms).toBeLessThan(60);
   });
 });
