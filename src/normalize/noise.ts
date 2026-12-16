@@ -216,6 +216,10 @@ export const KNOWN_DEFAULTS: Record<string, Record<string, unknown>> = {
     // and still surfaces as real undeclared drift.
     AccelerateConfiguration: { AccelerationStatus: 'Suspended' },
     AbacStatus: 'Disabled', // R66
+    // #2012: a later registry-schema addition (enum STANDARD | INTELLIGENT_TIERING, no
+    // `default`); every bucket that never set it reads back STANDARD. Equality-gated: an
+    // out-of-band switch to INTELLIGENT_TIERING still surfaces.
+    DefaultStorageClass: 'STANDARD',
     // R86 (account-wide S3 defaults AWS has applied to every new bucket since 2023):
     // Block Public Access fully on (Apr 2023), ACLs disabled / BucketOwnerEnforced
     // (Apr 2023), and SSE-S3 (AES256) default encryption (Jan 2023). A CDK bucket that
