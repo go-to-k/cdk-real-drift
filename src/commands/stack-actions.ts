@@ -773,6 +773,9 @@ export async function recordStack(p: RecordStackParams): Promise<RecordResult> {
       // baseline `enumeratedParents` marker (after writeBaseline's unendorsed-child
       // demotion), enabling appeared-since-record confirmation for added children.
       enumeratedParents: desired.childScanComplete,
+      // #2004: the per-type registry-schema property names fetched this run, stamped so a
+      // later check can tell a property AWS added after this record from an OOB appearance.
+      schemaProperties: desired.schemaPropertiesByType,
       // declared models so the recordable-generated content hashes (Lambda CodeSha256,
       // Glue ScriptSha256) are stamped with their declared-source fingerprint — a later
       // legit code deploy then voids the stale hash instead of false-surfacing it.
@@ -1339,6 +1342,8 @@ export async function revertStack(p: RevertStackParams): Promise<RevertOutcome> 
     physicalIdByLogical,
     constructPathByLogical,
     allLogicalIds,
+    // #2004: the current schema, so a property AWS added after the record stays inventory.
+    currentSchemaProperties: gathered.desired.schemaPropertiesByType,
   };
   const reconciled = applyIgnores(
     applyBaseline(gathered.findings, baseline, { ...baselineOpts, warn: console.error }),

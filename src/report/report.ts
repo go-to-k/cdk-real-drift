@@ -433,6 +433,26 @@ export function buildStackJson(
   };
 }
 
+/**
+ * The one-line preamble above the Potential Drift section. #1665: with a baseline PRESENT,
+ * unrecorded values normally mean their resource is not snapshot-complete. #2004: a value
+ * flagged `newSchemaProperty` has a different reason — AWS added the property to the
+ * resource schema after the record — so when every shown value is one, say that instead,
+ * and when the two kinds mix, name both. Exported for unit tests.
+ */
+export function unrecordedPreamble(shown: readonly Finding[], hasBaseline: boolean): string {
+  if (!hasBaseline)
+    return "No baseline yet — these live-only values can't be confirmed as drift. Record them right from this `cdkrd check` prompt, or run `cdkrd record`.";
+  const newSchema = shown.filter((f) => f.newSchemaProperty === true).length;
+  const schemaSentence =
+    'AWS added these properties to the resource schema after your last record, so their values only became readable — not an out-of-band change. Review them and record to start watching them.';
+  if (newSchema === shown.length) return `Not in your baseline — ${schemaSentence}`;
+  const snapshot =
+    "Not in your baseline — these live-only values are on resources record couldn't fully snapshot (see readGap/skipped in info:), so cdkrd can't confirm them as drift. Record to accept them.";
+  if (newSchema === 0) return snapshot;
+  return `${snapshot} Values noted "new schema property since record": ${schemaSentence}`;
+}
+
 export function report(rawFindings: Finding[], header: string, opts: ReportOptions = {}): number {
   const log = opts.log ?? console.log;
   const stackName = stackNameFromHeader(header);
@@ -504,13 +524,7 @@ export function report(rawFindings: Finding[], header: string, opts: ReportOptio
     // undeclared state — the #795 fail-safe), not that the stack was never recorded.
     // Saying "No baseline yet" right after a `record` misled a real probe; name the
     // actual reason so the user looks at the info: footer instead of re-recording.
-    log(
-      style.undeclaredTier(
-        opts.hasBaseline
-          ? "Not in your baseline — these live-only values are on resources record couldn't fully snapshot (see readGap/skipped in info:), so cdkrd can't confirm them as drift. Record to accept them."
-          : "No baseline yet — these live-only values can't be confirmed as drift. Record them right from this `cdkrd check` prompt, or run `cdkrd record`."
-      )
-    );
+    log(style.undeclaredTier(unrecordedPreamble(unrecordedShown, opts.hasBaseline === true)));
     log(''); // blank line so the no-baseline note reads as its own preamble, not a section header
   }
   // DRIFT tiers: always full detail (the point of the tool)

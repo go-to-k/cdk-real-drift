@@ -103,7 +103,7 @@ const tierTag = (f: Finding): string =>
     ? 'CFn-declared'
     : f.tier === 'added'
       ? `added resource · live-only${f.unrecorded ? ' · unrecorded' : ''}`
-      : `CFn-undeclared · live-only${f.unrecorded ? ' · unrecorded' : ''}`;
+      : `CFn-undeclared · live-only${f.unrecorded ? ' · unrecorded' : ''}${f.newSchemaProperty ? ' · new schema property' : ''}`;
 
 // Show `attributeKey` (e.g. `LoadBalancerAttributes[idle_timeout.timeout_seconds]`)
 // so ELB attribute-bag rows are distinguishable in the picker — without it the bag's
@@ -192,6 +192,8 @@ const baselineOpts = (p: ResolveParams): ApplyBaselineOptions => ({
   physicalIdByLogical: physicalIdsByLogical(p.desired.resources),
   // #675: fold recorded entries whose resource was removed from the template.
   allLogicalIds: p.desired.resources.map((r) => r.logicalId),
+  // #2004: a property AWS added to the schema after the record stays inventory.
+  currentSchemaProperties: p.desired.schemaPropertiesByType,
 });
 
 /**

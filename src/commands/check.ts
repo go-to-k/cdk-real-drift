@@ -831,6 +831,9 @@ export async function runCheck(args: string[]): Promise<number> {
             // #675: current template's logical-id set so recorded entries for a resource
             // removed from the template fold into a nudge (not phantom "removed" drift).
             allLogicalIds: desired.resources.map((r) => r.logicalId),
+            // #2004: the schema fetched this run, so a live-only property AWS added to the
+            // registry schema after the record reads as inventory, not confirmed drift.
+            currentSchemaProperties: desired.schemaPropertiesByType,
             // Baseline nudges (removed-entry / stale-baseline) go to STDERR unconditionally
             // — under --json stdout stays pure JSON, but these warnings must NOT vanish
             // entirely (they did under the old `if (!a.json)`). README: all note/warning

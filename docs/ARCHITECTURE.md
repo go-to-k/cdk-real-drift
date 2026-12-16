@@ -960,7 +960,8 @@ replace it — lives in [why-a-baseline-file.md](why-a-baseline-file.md).
   "recordedSourceFingerprints":
     { "<logicalId>::<path>": "<declared-source hash>", ... },
   "observedDefaults": [ { "logicalId", "resourceType", "path" }, ... ],
-  "enumeratedParents": [ { "logicalId", "resourceType" }, ... ] }
+  "enumeratedParents": [ { "logicalId", "resourceType" }, ... ],
+  "schemaProperties": { "<resourceType>": [ "<top-level schema property>", ... ] } }
 ```
 
 `observedDefaults` (additive, optional — #1637) records the CURATED top-level paths
@@ -1021,6 +1022,27 @@ across re-records (declining a newly-appeared value keeps it drift instead of
 demoting it back to unrecorded). A schema-v1 file (no `completeResources`) still
 loads — nothing is complete, so appeared-since-record values read as unrecorded
 until the next `record` upgrades the file (a stderr note says so).
+
+**New schema properties (#2004).** AWS adds properties to a type's CloudFormation
+registry schema over time, region by region, and Cloud Control then returns them
+with their server-side value — a value that was always in effect and only became
+READABLE. On a complete resource that would read as "appeared since record" on every
+baseline at once. So `record` stamps `schemaProperties`: per resource type, the
+top-level property names of the registry schema it fetched that run (additive,
+optional; never the EMPTY DescribeType-failure fallback; a type not fetched keeps its
+previous stamp). `applyBaseline` takes the schema fetched THIS run as
+`currentSchemaProperties`; an entry-less value on a complete resource whose top-level
+property is absent from the stamp but present in the current schema is tagged
+`unrecorded` + `newSchemaProperty` with the note `new schema property since record`
+— inventory, not `--fail` drift. A key in NEITHER schema (a cdkrd-synthesized or
+SDK-override reader key) keeps the confirmed drift, so override types need no
+special case. The next `record` writes the entry and advances the stamp; a NEWLY
+exposed name stays out of the advanced stamp while any resource of the type left its
+value uncaptured (declined, ignored, or the resource unread), so declining it cannot
+flip it to drift. Nested additions under an existing property are out of scope (the
+stamp is top-level only), as are the `added`-tier and `observedDefaults` mechanisms
+(neither keys on a schema property). An old baseline or an unstamped type keeps the
+pre-#2004 behavior.
 
 `accountId` is in the **filename**, not just a field (R21): the same stack name
 deployed to dev + prod (the very common `env: { account: PERSONAL || SHARED }` CDK

@@ -638,6 +638,8 @@ export function parseSchema(schemaJson: string): SchemaInfo {
     freeFormMapPaths,
     ...(Object.keys(propertyTransforms).length > 0 && { propertyTransforms }),
     updatable,
+    // #2004: top-level property names, stamped per type into the baseline by `record`.
+    propertyNames: Object.keys(schema.properties ?? {}).sort(),
     hasHandlers,
   };
 }

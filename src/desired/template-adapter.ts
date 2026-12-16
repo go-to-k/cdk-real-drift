@@ -42,6 +42,13 @@ export interface Desired {
   // baseline `enumeratedParents` marker, which is what lets a LATER check confirm that
   // a live child with no recorded entry under such a parent appeared after the record.
   childScanComplete?: { logicalId: string; resourceType: string }[];
+  // #2004: resourceType -> top-level property names of the registry schema FETCHED this
+  // gather run (SchemaInfo.propertyNames), for the template's own resource types only.
+  // Post-assigned by gather like childScanComplete. A type whose DescribeType failed is
+  // absent. `record` stamps it into the baseline (`schemaProperties`); every applyBaseline
+  // caller passes it as the CURRENT schema, so a live-only property AWS added to the schema
+  // after the record reads as inventory, not "appeared since record" drift.
+  schemaPropertiesByType?: Record<string, string[]>;
 }
 
 /** Parse a deployed template body (JSON or CFn-flavored YAML). */
