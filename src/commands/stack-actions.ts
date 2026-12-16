@@ -449,6 +449,7 @@ function revertOpKey(item: RevertItem, op: RevertItem['ops'][number]): string {
  * husk strip, and a husk strip can never be sent alone as a user-chosen write.
  */
 export function filterRevertPlan(plan: RevertPlan, picked: Set<string>): RevertPlan {
+  const refused: RevertPlan['notRevertable'] = [];
   const items = plan.items
     .map((item) => {
       const realSelected = item.ops.filter(
@@ -457,12 +458,25 @@ export function filterRevertPlan(plan: RevertPlan, picked: Set<string>): RevertP
       // No real op survived the pick → drop the whole item (contract ops included), so a
       // bucket the user chose nothing for is never written a contract-only patch.
       if (realSelected.length === 0) return { ...item, ops: [] };
+      // #2005: an ATOMIC group item is all-or-nothing — a partial pick refuses the item here,
+      // before the confirm, rather than shrinking (or failing) the write.
+      const real = item.ops.filter((op) => !isContractOp(op));
+      if (item.ops.some((op) => op.atomicPaths) && realSelected.length < real.length) {
+        refused.push({
+          displayId: item.displayId,
+          resourceType: item.resourceType,
+          path: real.map((op) => op.path.replace(/^\//, '')).join(', '),
+          reason:
+            'these properties revert only together, in one call — select all of their rows or none; nothing is written for any of them',
+        });
+        return { ...item, ops: [] };
+      }
       // At least one real op is kept → carry EVERY contract op through with it.
       const contract = item.ops.filter(isContractOp);
       return { ...item, ops: [...contract, ...realSelected] };
     })
     .filter((item) => item.ops.length > 0);
-  return { items, notRevertable: plan.notRevertable };
+  return { items, notRevertable: [...plan.notRevertable, ...refused] };
 }
 
 export function revertSelectMessage(stackName: string, region: string): string {
@@ -1402,6 +1416,8 @@ export async function revertStack(p: RevertStackParams): Promise<RevertOutcome> 
     // which never includes the (unpickable) GetTemplate-masked readGaps the whole-array
     // mask guard correlates against.
     maskReadGapKeys: maskReadGapKeysOf(reconciled),
+    // #2005: an atomic group is judged on everything check reported, not just the picks.
+    fullFindings: reconciled,
     // so a CONTEXT_ARN_DEFAULTS-pinned set-default (GuardDuty entity-set
     // ExpectedBucketOwner, #1694) resolves its {accountId}/{region} placeholder.
     identity: { accountId: gathered.desired.accountId, region },
@@ -1482,7 +1498,11 @@ export async function revertStack(p: RevertStackParams): Promise<RevertOutcome> 
         out(style.note('aborted.'));
         return { exit: 0, aborted: true };
       }
+      const before = plan.notRevertable.length;
       plan = filterRevertPlan(plan, new Set(picked));
+      // #2005: a partial pick of an atomic group is refused here, before the confirm.
+      for (const n of plan.notRevertable.slice(before))
+        out(style.fail(`  NOT revertable: ${n.displayId} [${n.path}] — ${n.reason}`));
       if (plan.items.length === 0) {
         out(style.note('nothing selected — aborted.'));
         return { exit: 0, aborted: true };

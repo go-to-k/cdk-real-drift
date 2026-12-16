@@ -887,8 +887,12 @@ only when non-zero — unrecorded values are named as such, never folded into
     of findings splits into one `cc` item and one `sdk` item.
   - **Group-scoped SDK writers** (`SDK_GROUP_WRITERS`, #2005): a CC-writable type
     where SEVERAL top-level properties must change together in ONE native call, and
-    only when a `trigger` property itself drifted (and is revertable — an unrecorded
-    trigger without `--remove-unrecorded` refuses the group's other paths too). An
+    only when a `trigger` property itself drifted. Membership is judged on the FULL
+    reconciled finding set, before any per-finding selection: if any member is ignored,
+    unrecorded without `--remove-unrecorded`, or left out of a selection that picks
+    another member, the WHOLE group is refused with one entry. A refused or skipped
+    member never comes back as an implied write and never leaks to Cloud Control, and
+    a partial multiselect pick refuses at preview, before the confirm. An
     `AWS::RDS::DBCluster` whose `EnableVPCNetworking` drifted batches it with
     `EnableInternetAccessGateway` / `EnableIAMDatabaseAuthentication` /
     `VpcSecurityGroupIds` into one `rds:ModifyDBCluster`, because RDS validates the

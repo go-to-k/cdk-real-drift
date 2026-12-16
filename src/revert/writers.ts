@@ -1132,7 +1132,8 @@ function sameAsCheckTime(path: string, prior: unknown, live: unknown): boolean {
   if (path === RDS_SG_PATH) return deepEqual(sortedStrings(prior), sortedStrings(live));
   if (path === 'DBSubnetGroupName')
     return (str(prior) ?? '').toLowerCase() === (str(live) ?? '').toLowerCase();
-  return (asBool(prior) ?? false) === (asBool(live) ?? false);
+  // strict: an absent value matches only an absent one (no false-for-missing defaulting)
+  return asBool(prior) === asBool(live);
 }
 
 const writeRdsClusterNetworkingOps = async (

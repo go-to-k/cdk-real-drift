@@ -109,10 +109,12 @@ const plan = (
   findings: Finding[],
   declared: Record<string, unknown>,
   liveRaw: Record<string, unknown> | undefined,
-  removeUnrecorded = true
+  removeUnrecorded = true,
+  fullFindings?: Finding[]
 ): RevertPlan =>
   buildRevertPlan(findings, undefined, {
     removeUnrecorded,
+    ...(fullFindings && { fullFindings }),
     identity: { accountId: '123456789012', region: REGION },
     declaredForLogical: () => declared,
     ...(liveRaw && { liveByLogical: new Map([['Cluster', liveRaw]]) }),
@@ -238,13 +240,78 @@ describe('plan: one atomic item naming every write (#2005)', () => {
     );
   });
 
-  it('an unrecorded trigger without --remove-unrecorded blocks the declared SG drift (no doomed lone item)', () => {
+  // A1: a refused member refuses the WHOLE group — it never comes back as an implied write.
+  const oneGroupRefusal = (p: RevertPlan, why: RegExp): void => {
+    expect(p.items).toEqual([]);
+    expect(p.notRevertable).toHaveLength(1);
+    expect(p.notRevertable[0]!.reason).toMatch(why);
+    expect(p.notRevertable[0]!.reason).toMatch(/nothing is written for any of them/);
+  };
+
+  it('A1 an unrecorded trigger without --remove-unrecorded refuses the whole group, SG drift included', () => {
     const sg = F('VpcSecurityGroupIds', [], { tier: 'declared', desired: ['sg-0123'] });
     const unrec = disabled().map((f) => ({ ...f, unrecorded: true }));
-    const p = plan([sg, ...unrec], VPC_DECLARED, GATEWAY_RAW, false);
-    expect(p.items).toEqual([]);
-    const sgEntry = p.notRevertable.find((n) => n.path === 'VpcSecurityGroupIds')!;
-    expect(sgEntry.reason).toMatch(/together with EnableVPCNetworking, which is unrecorded/);
+    oneGroupRefusal(
+      plan([sg, ...unrec], VPC_DECLARED, GATEWAY_RAW, false),
+      /EnableVPCNetworking is unrecorded/
+    );
+  });
+
+  it('A1 VPC restore: recorded trigger + unrecorded SG removal refuses the whole group', () => {
+    const { VpcSecurityGroupIds: _drop, ...noSg } = VPC_DECLARED;
+    const findings = [
+      F('EnableVPCNetworking', false, { desired: true }),
+      F('EnableInternetAccessGateway', true, { desired: false }),
+      F('VpcSecurityGroupIds', [], { unrecorded: true }),
+    ];
+    oneGroupRefusal(plan(findings, noSg, GATEWAY_RAW, false), /VpcSecurityGroupIds is unrecorded/);
+  });
+
+  it('A1 express: recorded trigger + unrecorded SG finding refuses the whole group (no implied detach)', () => {
+    const findings = [
+      F('EnableVPCNetworking', true, { desired: false }),
+      F('VpcSecurityGroupIds', ['sg-user'], { unrecorded: true }),
+    ];
+    oneGroupRefusal(
+      plan(findings, EXPRESS_DECLARED, VPC_RAW, false),
+      /VpcSecurityGroupIds is unrecorded/
+    );
+  });
+
+  it('A1 an ignored member refuses the whole group', () => {
+    const findings = [...disabled(), F('VpcSecurityGroupIds', [], { tier: 'ignored' })];
+    oneGroupRefusal(plan(findings, VPC_DECLARED, GATEWAY_RAW), /VpcSecurityGroupIds is ignored/);
+  });
+
+  // A2: atomicity is judged on the FULL finding set, before the per-finding selection.
+  it('A2 selecting only EnableVPCNetworking refuses at plan time (no implied re-adds)', () => {
+    const vpc = disabled().filter((f) => f.path === 'EnableVPCNetworking');
+    oneGroupRefusal(
+      plan(vpc, VPC_DECLARED, GATEWAY_RAW, true, disabled()),
+      /EnableInternetAccessGateway is not selected; EnableIAMDatabaseAuthentication is not selected/
+    );
+  });
+
+  it('A2 deselecting EnableVPCNetworking never routes the others to Cloud Control', () => {
+    const rest = disabled().filter((f) => f.path !== 'EnableVPCNetworking');
+    oneGroupRefusal(
+      plan(rest, VPC_DECLARED, GATEWAY_RAW, true, disabled()),
+      /EnableVPCNetworking is not selected/
+    );
+  });
+
+  it('A2 selecting the whole group still plans one sdk item', () => {
+    const ops = onlyOps(plan(disabled(), VPC_DECLARED, GATEWAY_RAW, true, disabled()));
+    expect(ops.some((o) => o.path === '/EnableVPCNetworking')).toBe(true);
+  });
+
+  it('A2 a selection with none of the group plans nothing for it', () => {
+    const p = plan([F('Port', 5433)], VPC_DECLARED, GATEWAY_RAW, true, [
+      ...disabled(),
+      F('Port', 5433),
+    ]);
+    expect(p.notRevertable).toEqual([]);
+    expect(p.items.map((i) => i.kind)).toEqual(['cc']);
   });
 
   it('express cluster moved into a VPC: gateway mode, implied flags/auth, the SG remove is consumed', () => {
@@ -354,16 +421,43 @@ describe('writer: writes exactly the planned ops (#2005)', () => {
     });
   });
 
-  it('a partial selection (a real row deselected in the multiselect) refuses without any AWS call', async () => {
+  it('a partial multiselect pick refuses the item at filter time, before the confirm', () => {
     const p = plan(disabled(), VPC_DECLARED, GATEWAY_RAW);
     const item = p.items[0]!;
-    const keep = new Set([`${item.logicalId}${item.kind}/EnableVPCNetworking`]);
-    const filtered = filterRevertPlan(p, keep);
-    // implied (listed contract) ops ride along; the deselected gateway / IAM rows are gone
-    expect(await errorOf(writer(ctx(VPC_DECLARED), filtered.items[0]!.ops))).toMatch(
-      /one atomic change/
+    const key = (path: string): string => `${item.logicalId}${item.kind}${path}`;
+    const partial = filterRevertPlan(p, new Set([key('/EnableVPCNetworking')]));
+    expect(partial.items).toEqual([]);
+    expect(partial.notRevertable).toHaveLength(1);
+    expect(partial.notRevertable[0]!.reason).toMatch(/select all of their rows or none/);
+    // deselecting only the trigger refuses too — the rest never becomes a separate write
+    const noTrigger = filterRevertPlan(
+      p,
+      new Set([key('/EnableInternetAccessGateway'), key('/EnableIAMDatabaseAuthentication')])
     );
+    expect(noTrigger.items).toEqual([]);
+    const all = filterRevertPlan(
+      p,
+      new Set(item.ops.filter((o) => !o.contract).map((o) => key(o.path)))
+    );
+    expect(all.items[0]!.ops).toHaveLength(item.ops.length);
+    expect(all.notRevertable).toEqual([]);
+  });
+
+  it('a partial op set reaching the writer anyway still refuses without any AWS call', async () => {
+    const ops = vpcRestoreOps().filter((o) => o.path !== '/EnableInternetAccessGateway');
+    expect(await errorOf(writer(ctx(VPC_DECLARED), ops))).toMatch(/one atomic change/);
     expect(rds.calls()).toHaveLength(0);
+  });
+
+  it('N1 a flag absent at check time does not match a live false (strict compare)', async () => {
+    const { EnableIAMDatabaseAuthentication: _drop, ...rawNoIam } = VPC_RAW;
+    describes(VPC_LIVE);
+    rds.on(ModifyDBClusterCommand).resolves({});
+    const ops = onlyOps(plan([F('EnableVPCNetworking', true)], EXPRESS_DECLARED, rawNoIam));
+    expect(await errorOf(writer(ctx(EXPRESS_DECLARED), ops))).toMatch(
+      /EnableIAMDatabaseAuthentication changed since check/
+    );
+    expect(rds.commandCalls(ModifyDBClusterCommand)).toHaveLength(0);
   });
 
   it('ops that did not come from the planner (no atomicPaths) refuse', async () => {

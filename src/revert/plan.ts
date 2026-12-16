@@ -1234,6 +1234,10 @@ export interface RevertOptions {
   // Absent (unit calls without it): derived paths fall back to the static routes exactly
   // as before — fail-safe.
   declaredForLogical?: (logicalId: string) => Record<string, unknown> | undefined;
+  // #2005: the FULL reconciled finding set (baseline + ignores applied, BEFORE any
+  // per-finding selection). An atomic group's membership is judged on it, so a selection
+  // covering only part of a group refuses at plan time. Absent = `findings` itself.
+  fullFindings?: readonly Finding[];
 }
 
 // True when a finding path is AT or UNDER any create-only schema path. The schema's
@@ -1321,19 +1325,54 @@ export function buildRevertPlan(
   // the WHOLE declared array converges deterministically regardless of live order. Track the
   // (logicalId, arrayPath) pairs already emitted so N element findings yield ONE op.
   const wholeArrayEmitted = new Set<string>();
-  // #2005: resources whose group-scoped SDK writer (SDK_GROUP_WRITERS) is triggered — a
-  // finding at the spec's trigger path is in this plan's input AND revertable. A trigger the
-  // unrecorded guard below refuses BLOCKS the group instead: its other paths cannot be
-  // reverted on their own (RDS rejects them while the networking mode is still changed).
-  const groupTriggered = new Set<string>();
-  const groupBlocked = new Set<string>();
-  for (const f of findings) {
-    const spec = SDK_GROUP_WRITERS[f.resourceType];
-    if (!spec || f.path !== spec.trigger) continue;
-    if (f.tier !== 'declared' && f.tier !== 'undeclared') continue;
-    if (f.tier === 'undeclared' && f.unrecorded && !opts.removeUnrecorded)
-      groupBlocked.add(f.logicalId);
-    else groupTriggered.add(f.logicalId);
+  // #2005: an atomic group (SDK_GROUP_WRITERS) is decided on the FULL finding set — before
+  // any per-finding selection — so neither a skipped nor a refused member can come back as an
+  // implied write or leak to Cloud Control. A resource whose full set has a finding at the
+  // spec's trigger path is group-bound: EVERY finding at a group path then reverts only in the
+  // group item. If any member is ignored, unrecorded without --remove-unrecorded, or not
+  // selected while another member is, the WHOLE group is refused with ONE entry.
+  const full = opts.fullFindings ?? findings;
+  const findingKey = (f: Finding): string => `${f.logicalId}\0${f.path}`;
+  const selectedKeys = new Set(findings.map(findingKey));
+  const groupBound = new Set<string>();
+  const groupMembers = new Map<string, string[]>();
+  for (const t of full) {
+    const spec = SDK_GROUP_WRITERS[t.resourceType];
+    if (!spec || t.path !== spec.trigger || groupBound.has(t.logicalId)) continue;
+    if (t.tier !== 'declared' && t.tier !== 'undeclared' && t.tier !== 'ignored') continue;
+    groupBound.add(t.logicalId);
+    const members = full.filter(
+      (m) =>
+        m.logicalId === t.logicalId &&
+        spec.paths.has(m.path) &&
+        (m.tier === 'declared' || m.tier === 'undeclared' || m.tier === 'ignored')
+    );
+    groupMembers.set(
+      t.logicalId,
+      members.map((m) => m.path)
+    );
+    const selected = members.filter((m) => selectedKeys.has(findingKey(m)));
+    if (selected.length === 0) {
+      groupMembers.delete(t.logicalId); // not part of this plan at all
+      continue;
+    }
+    const why: string[] = [];
+    for (const m of members) {
+      if (m.tier === 'ignored') why.push(`${m.path} is ignored`);
+      else if (m.tier === 'undeclared' && m.unrecorded && !opts.removeUnrecorded)
+        why.push(`${m.path} is unrecorded (record it, or pass --remove-unrecorded)`);
+      else if (!selectedKeys.has(findingKey(m))) why.push(`${m.path} is not selected`);
+    }
+    if (why.length > 0)
+      notRevertable.push({
+        displayId: t.constructPath
+          ? withinStackPath(t.constructPath, opts.stackName ?? '')
+          : t.logicalId,
+        resourceType: t.resourceType,
+        path: members.map((m) => m.path).join(', '),
+        reason: `these properties revert only together, in one call, and ${why.join('; ')} — nothing is written for any of them`,
+      });
+    if (why.length > 0) groupMembers.delete(t.logicalId);
   }
 
   for (let f of findings) {
@@ -1342,6 +1381,14 @@ export function buildRevertPlan(
     const displayId = f.constructPath
       ? withinStackPath(f.constructPath, opts.stackName ?? '')
       : f.logicalId;
+    // #2005: a member of a group-bound resource whose group is refused or unselected is
+    // written nowhere (the group's one entry, if any, was pushed above).
+    if (
+      SDK_GROUP_WRITERS[f.resourceType]?.paths.has(f.path) &&
+      groupBound.has(f.logicalId) &&
+      !groupMembers.has(f.logicalId)
+    )
+      continue;
     // Rewrite a per-element unordered-object-array finding to its whole-array path+value, and
     // drop the duplicates (one op per array). A finding whose path is ALREADY the whole array
     // (a length-mismatch drift, e.g. an SG whose live rules reflect sibling resources) is left
@@ -1679,16 +1726,7 @@ export function buildRevertPlan(
     // but only when the trigger finding is in the plan (else they stay on Cloud Control).
     const groupSpec = SDK_GROUP_WRITERS[f.resourceType];
     const inGroup = !SDK_WRITERS[f.resourceType] && !propScoped && !!groupSpec?.paths.has(f.path);
-    if (inGroup && groupBlocked.has(f.logicalId)) {
-      notRevertable.push({
-        displayId,
-        resourceType: f.resourceType,
-        path: f.path,
-        reason: `reverts only together with ${groupSpec!.trigger}, which is unrecorded — record it if the live value is right, or --remove-unrecorded to revert both`,
-      });
-      continue;
-    }
-    const groupScoped = inGroup && groupTriggered.has(f.logicalId);
+    const groupScoped = inGroup && groupMembers.has(f.logicalId);
     // A nested-path SDK writer (SDK_NESTED_WRITERS) reverts a DEEP sub-field its predicate
     // matches (e.g. ApiGateway Method integration knobs). Unlike propScoped, every matching
     // nested op of one resource batches into ONE sdk item (no path suffix in the key below) —
@@ -1868,6 +1906,29 @@ export function buildRevertPlan(
     if (!key.endsWith(' group')) continue;
     const spec = SDK_GROUP_WRITERS[item.resourceType];
     if (!spec) continue;
+    // Every member must have reached the item: a member some other bar refused would
+    // otherwise be re-planned as an implied write. Refuse the whole group instead, folding
+    // the members' own entries into one.
+    const members = groupMembers.get(item.logicalId) ?? [];
+    const opPaths = new Set(item.ops.map((o) => o.path.replace(/^\//, '')));
+    const missing = members.filter((m) => !opPaths.has(m));
+    if (missing.length > 0) {
+      itemsByLogical.delete(key);
+      const own = notRevertable.filter(
+        (n) => n.displayId === item.displayId && members.includes(n.path)
+      );
+      for (const n of own) notRevertable.splice(notRevertable.indexOf(n), 1);
+      notRevertable.push({
+        displayId: item.displayId,
+        resourceType: item.resourceType,
+        path: members.join(', '),
+        reason:
+          `these properties revert only together, in one call, and ${missing.join(', ')} cannot be reverted` +
+          (own.length > 0 ? ` (${own.map((n) => `${n.path}: ${n.reason}`).join('; ')})` : '') +
+          ' — nothing is written for any of them',
+      });
+      continue;
+    }
     const res = spec.finalize(item.ops, {
       declared: opts.declaredForLogical?.(item.logicalId) ?? {},
       liveRaw: opts.liveByLogical?.get(item.logicalId),
