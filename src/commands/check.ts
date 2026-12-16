@@ -446,7 +446,7 @@ export function safeStringifyJson(value: unknown): string {
  * vanish (#871). Exported for the wiring test.
  */
 export function checkApplyBaselineOpts(
-  desired: Pick<Desired, 'resources' | 'schemaPropertiesByType'>
+  desired: Pick<Desired, 'resources' | 'schemaPropertiesByType' | 'schemaPropertyPathsByType'>
 ): ApplyBaselineOptions {
   return {
     declaredByLogical: declaredKeysByLogical(desired.resources),
@@ -454,6 +454,7 @@ export function checkApplyBaselineOpts(
     physicalIdByLogical: physicalIdsByLogical(desired.resources),
     allLogicalIds: desired.resources.map((r) => r.logicalId),
     currentSchemaProperties: desired.schemaPropertiesByType,
+    currentSchemaPropertyPaths: desired.schemaPropertyPathsByType,
     warn: (s: string) => console.error(s),
   };
 }

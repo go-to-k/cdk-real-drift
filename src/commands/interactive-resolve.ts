@@ -194,6 +194,7 @@ export const baselineOpts = (p: Pick<ResolveParams, 'desired'>): ApplyBaselineOp
   allLogicalIds: p.desired.resources.map((r) => r.logicalId),
   // #2004: a property AWS added to the schema after the record stays inventory.
   currentSchemaProperties: p.desired.schemaPropertiesByType,
+  currentSchemaPropertyPaths: p.desired.schemaPropertyPathsByType,
 });
 
 /**

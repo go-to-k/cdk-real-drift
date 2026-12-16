@@ -2032,7 +2032,8 @@ async function classifyRead(
 }
 
 /**
- * #2004: the top-level property names of each TEMPLATE resource type's registry schema
+ * #2004: the top-level property names (or, with `field: 'propertyPaths'`, the nested
+ * property paths) of each TEMPLATE resource type's registry schema
  * fetched this run, for `record` to stamp into the baseline and for applyBaseline to read as
  * the CURRENT schema. `schemas` only ever holds successful fetches (a DescribeType failure is
  * never cached, #1067), and a schema without `propertyNames` is not stamped. Types only seen
@@ -2041,11 +2042,12 @@ async function classifyRead(
  */
 export function schemaPropertiesByType(
   resources: readonly DesiredResource[],
-  schemas: ReadonlyMap<string, SchemaInfo>
+  schemas: ReadonlyMap<string, SchemaInfo>,
+  field: 'propertyNames' | 'propertyPaths' = 'propertyNames'
 ): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const r of resources) {
-    const names = schemas.get(r.resourceType)?.propertyNames;
+    const names = schemas.get(r.resourceType)?.[field];
     if (names) out[r.resourceType] = [...names];
   }
   return out;
@@ -2408,6 +2410,11 @@ export async function gatherFindings(
     }
   }
   desired.schemaPropertiesByType = schemaPropertiesByType(desired.resources, schemas);
+  desired.schemaPropertyPathsByType = schemaPropertiesByType(
+    desired.resources,
+    schemas,
+    'propertyPaths'
+  );
   desired.modelReadLogicalIds = modelRead;
   return { desired, findings, schemas, liveByLogical: liveModelMap(reads) };
 }

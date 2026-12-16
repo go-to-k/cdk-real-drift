@@ -754,7 +754,8 @@ The table of every drift kind and its section label is up in
   Once a resource is fully snapshotted, a value that _appears_ later is real drift
   (`appeared since record`) — and the same applies to a whole out-of-band-created
   child resource once its parent's child inventory is recorded. A property AWS
-  added to the resource type's CloudFormation schema after your `record` (so its
+  added to the resource type's CloudFormation schema after your `record` — a new
+  top-level property, or a new sub-property under an existing one (so its
   value only became readable) is the exception: it is listed as potential drift
   noted `new schema property, not yet recorded` (`newSchemaProperty: true` in `--json`)
   until you record it.

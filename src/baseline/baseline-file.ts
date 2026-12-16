@@ -151,6 +151,16 @@ export interface BaselineFile {
   // while a correctly-read sibling of the same type is watched as usual. Cleared when a
   // record captures the value (or reads the resource with the property unset). Optional.
   schemaPropertiesPending?: Record<string, string[]>;
+  // #2004: resourceType -> the NESTED property paths of the registry schema the record ran
+  // against (depth >= 2, dotted, `*` for an array item; SchemaInfo.propertyPaths). The
+  // nested twin of `schemaProperties`: a live-only value with no entry on a complete resource
+  // whose ancestor-or-self schema path is NOT in this list but IS in the current schema is a
+  // sub-property AWS added under an existing property — inventory, not drift. Same union /
+  // carry-over / prune rules as `schemaProperties`. Optional: a type absent from it (a
+  // baseline written before nested stamps, or a schema above MAX_STAMPED_NESTED_PATHS)
+  // keeps today's nested drift. Pending values under a new nested path ride
+  // `schemaPropertiesPending` (a `*` segment there matches any array element).
+  schemaPropertyPaths?: Record<string, string[]>;
 }
 
 // #1737: one `enumeratedParents` marker — the parent's template identity (the same
@@ -179,6 +189,7 @@ const KNOWN_BASELINE_KEYS = new Set<string>([
   'enumeratedParents',
   'schemaProperties',
   'schemaPropertiesPending',
+  'schemaPropertyPaths',
 ]);
 // #1048: the known keys of a `recorded` array element. A typo'd key (`Value`, `vaule`) whose
 // intended `value` is then ABSENT reads as recorded `undefined` — a confirmed-drift false
@@ -346,6 +357,7 @@ export async function loadBaseline(
     'schemaPropertiesPending',
     'logicalId'
   );
+  validateSchemaProperties(parsed.schemaPropertyPaths, path, 'schemaPropertyPaths', 'resourceType');
   return parsed;
 }
 
@@ -524,7 +536,7 @@ function validateEnumeratedParents(value: unknown, path: string): void {
 function validateSchemaProperties(
   value: unknown,
   path: string,
-  field: 'schemaProperties' | 'schemaPropertiesPending',
+  field: 'schemaProperties' | 'schemaPropertiesPending' | 'schemaPropertyPaths',
   keyName: 'resourceType' | 'logicalId'
 ): void {
   if (value === undefined) return;
@@ -598,7 +610,7 @@ export async function writeBaselineFile(b: BaselineFile): Promise<string> {
   // sort at the write point (not per entry-generation path) so every caller — record,
   // selective record, check's first-run offer — lands the same deterministic order.
   // #2004: an EMPTY stamp is dropped (not spread through), so old-shaped files stay identical.
-  const { schemaProperties, schemaPropertiesPending, ...rest } = b;
+  const { schemaProperties, schemaPropertiesPending, schemaPropertyPaths, ...rest } = b;
   const stable: BaselineFile = {
     ...rest,
     recorded: sortRecorded(b.recorded),
@@ -654,6 +666,9 @@ export async function writeBaselineFile(b: BaselineFile): Promise<string> {
       : {}),
     ...(schemaPropertiesPending && Object.keys(schemaPropertiesPending).length > 0
       ? { schemaPropertiesPending: sortedSchemaProperties(schemaPropertiesPending) }
+      : {}),
+    ...(schemaPropertyPaths && Object.keys(schemaPropertyPaths).length > 0
+      ? { schemaPropertyPaths: sortedSchemaProperties(schemaPropertyPaths) }
       : {}),
   };
   await writeFile(p, JSON.stringify(stable, null, 2) + '\n', 'utf8'); // pretty + stable for clean PR diffs
@@ -775,6 +790,9 @@ export async function writeBaseline(
     // stamp via buildSchemaProperties. Optional: an omitting caller carries the previous
     // stamp forward unchanged.
     schemaProperties?: Record<string, string[]> | undefined;
+    // #2004: the same for the NESTED property paths (Desired's `schemaPropertyPathsByType`),
+    // written as the `schemaPropertyPaths` stamp. Optional like `schemaProperties`.
+    schemaPropertyPaths?: Record<string, string[]> | undefined;
     // #2004: the template's logicalId -> resourceType, so a previous stamp is pruned only
     // for a type that left the template (never for one whose DescribeType merely failed this
     // run), and a per-resource pending exception finds its type. Optional: an omitting
@@ -831,6 +849,7 @@ export async function writeBaseline(
       typeByLogical: opts.templateTypeByLogical,
       modelRead: opts.modelReadLogicalIds,
       complete: completeResources,
+      currentPaths: opts.schemaPropertyPaths,
     }),
   });
   return { path, count: recorded.length };
@@ -872,6 +891,47 @@ export function buildEnumeratedParents(
 // #2004: the top-level property a finding path belongs to (`A.B[id].C` -> `A`).
 function topLevelProperty(path: string): string {
   return pathSegments(path)[0] ?? path;
+}
+
+// #2004: a finding path in the registry-schema path grammar: object steps joined by `.`, an
+// array element or identity-keyed step (`[0]`, `[Key=x]`) as `*` (`A.B[x].C` -> `A.B.*.C`),
+// the same convention as SchemaInfo.propertyPaths / readOnlyPaths.
+export function toSchemaPath(path: string): string {
+  const segs: string[] = [];
+  for (const m of path.matchAll(/\[[^\]]*\]|[^.[\]]+/g))
+    segs.push(m[0].startsWith('[') ? '*' : m[0]);
+  return segs.join('.');
+}
+
+// #2004: the ancestor-or-self prefixes of a dotted schema path, shortest first (`A.B.C` ->
+// `A`, `A.B`, `A.B.C`).
+function schemaPathPrefixes(schemaPath: string): string[] {
+  const out: string[] = [];
+  let i = schemaPath.indexOf('.');
+  while (i !== -1) {
+    out.push(schemaPath.slice(0, i));
+    i = schemaPath.indexOf('.', i + 1);
+  }
+  out.push(schemaPath);
+  return out;
+}
+
+// #2004: a pending entry is a value path (`P[x].A`) or, for a nested schema path gained while
+// the resource's model went unread, a schema path with `*` segments (`P.*.A`). Whether the
+// value at `path` is the entry or under it.
+function pendingCovers(entry: string, path: string): boolean {
+  if (path === entry || isPathUnder(path, entry)) return true;
+  if (!entry.includes('*')) return false;
+  const sp = toSchemaPath(path);
+  return sp === entry || sp.startsWith(`${entry}.`);
+}
+
+// #2004: whether the uncaptured value path `m` is the pending entry `e` or a container of it.
+// A schema-path entry (`P.*.A`) is kept whole only under a STRICT container (`P[x]`); a value
+// at the entry's own schema path (`P[x].A`) narrows it instead (pendingCovers(e, m)).
+function missedContainsEntry(m: string, e: string): boolean {
+  if (e === m || isPathUnder(e, m)) return true;
+  return e.includes('*') && e.startsWith(`${toSchemaPath(m)}.`);
 }
 
 // #2004: `path` is strictly below `ancestor` in the finding-path grammar (`A.B`, `A[id]`).
@@ -925,12 +985,16 @@ export function buildSchemaProperties(
     typeByLogical?: ReadonlyMap<string, string> | undefined;
     complete?: Iterable<string> | undefined;
     modelRead?: Iterable<string> | undefined;
+    // the NESTED property paths fetched this run (Desired's `schemaPropertyPathsByType`)
+    currentPaths?: Record<string, string[]> | undefined;
   } = {}
 ): {
   schemaProperties?: Record<string, string[]>;
   schemaPropertiesPending?: Record<string, string[]>;
+  schemaPropertyPaths?: Record<string, string[]>;
 } {
   const prev = previous?.schemaProperties ?? {};
+  const prevPaths = previous?.schemaPropertyPaths ?? {};
   const prevPending = previous?.schemaPropertiesPending ?? {};
   const typeByLogical = new Map<string, string>(opts.typeByLogical ?? []);
   if (opts.typeByLogical === undefined)
@@ -945,6 +1009,12 @@ export function buildSchemaProperties(
     if (!ownEntry(current, type) && inTemplate(type)) stamp[type] = [...names];
   for (const [type, names] of Object.entries(current ?? {}))
     stamp[type] = [...new Set([...(ownEntry(prev, type) ?? []), ...names])].sort();
+  // The nested stamp: the same union / carry-over / prune, per type.
+  const pathStamp: Record<string, string[]> = {};
+  for (const [type, paths] of Object.entries(prevPaths))
+    if (!ownEntry(opts.currentPaths, type) && inTemplate(type)) pathStamp[type] = [...paths];
+  for (const [type, paths] of Object.entries(opts.currentPaths ?? {}))
+    pathStamp[type] = [...new Set([...(ownEntry(prevPaths, type) ?? []), ...paths])].sort();
 
   // Per logicalId: `whole` = its own live model was not read at all; `gaps` = exact paths
   // of a readGap (unread at that path only, never its ancestors); `uncaptured` = exact paths
@@ -997,10 +1067,26 @@ export function buildSchemaProperties(
     // A name the stamp gains this run: the whole name only when the resource's own model
     // went unread, else exactly the missed paths under it (a recorded, unset or correctly
     // read child is watched as usual).
-    for (const name of cur) {
-      if (known.has(name)) continue;
-      if (unreadModel) keep.add(name);
-      else for (const m of missed) if (topLevelProperty(m) === name) keep.add(m);
+    const gainedNames = new Set(cur.filter((name) => !known.has(name)));
+    if (unreadModel) for (const name of gainedNames) keep.add(name);
+    else for (const m of missed) if (gainedNames.has(topLevelProperty(m))) keep.add(m);
+    // A NESTED path the nested stamp gains under an already-stamped name: the same rule —
+    // the schema path itself when the model went unread (a `*` segment matches any element),
+    // else exactly the missed values at or under it. A type without a previous nested stamp
+    // (a baseline from before nested stamps) gains nothing: its nested values were drift.
+    const curPaths = ownEntry(opts.currentPaths, type);
+    const prevPathStamp = ownEntry(prevPaths, type);
+    if (curPaths && prevPathStamp) {
+      const knownPaths = new Set(prevPathStamp);
+      const gainedPaths = new Set(
+        curPaths.filter((p) => !knownPaths.has(p) && known.has(topLevelProperty(p)))
+      );
+      if (gainedPaths.size > 0) {
+        if (unreadModel) for (const p of gainedPaths) keep.add(p);
+        else
+          for (const m of missed)
+            if (schemaPathPrefixes(toSchemaPath(m)).some((p) => gainedPaths.has(p))) keep.add(m);
+      }
     }
     // A previously pending entry NEVER widens: it stays as is while its property is absent
     // from the current schema, the model went unread, or its own value (or a container of
@@ -1011,8 +1097,8 @@ export function buildSchemaProperties(
         continue;
       }
       for (const m of missed) {
-        if (m === e || isPathUnder(e, m)) keep.add(e);
-        else if (isPathUnder(m, e)) keep.add(m);
+        if (missedContainsEntry(m, e)) keep.add(e);
+        else if (pendingCovers(e, m)) keep.add(m);
       }
     }
     const sorted = [...keep].sort();
@@ -1022,6 +1108,7 @@ export function buildSchemaProperties(
   return {
     ...(Object.keys(stamp).length > 0 && { schemaProperties: stamp }),
     ...(Object.keys(pending).length > 0 && { schemaPropertiesPending: pending }),
+    ...(Object.keys(pathStamp).length > 0 && { schemaPropertyPaths: pathStamp }),
   };
 }
 
@@ -1716,6 +1803,10 @@ export interface ApplyBaselineOptions {
   // explains, so it keeps today's "appeared since record" drift. Optional: when omitted,
   // nothing is re-routed (today's behavior).
   currentSchemaProperties?: Record<string, readonly string[]> | undefined;
+  // #2004: the same for the NESTED property paths (Desired's `schemaPropertyPathsByType`),
+  // read against the baseline's `schemaPropertyPaths` stamp: a sub-property AWS added under
+  // an EXISTING property after the record. Optional: omitted, nested values keep today's drift.
+  currentSchemaPropertyPaths?: Record<string, readonly string[]> | undefined;
   warn?: (s: string) => void; // stderr note channel for the promotion case
 }
 
@@ -1864,27 +1955,78 @@ export const NEW_SCHEMA_PROPERTY_NOTE =
   'new schema property, not yet recorded (AWS added it to the resource schema; review and record)';
 
 /**
- * #2004: whether an entry-less undeclared value on a complete resource belongs to a property
- * AWS added to the type's registry schema after the record: the baseline stamped the type's
- * schema, the finding's top-level property is NOT in that stamp, and it IS in the schema
- * fetched this run. Any missing input (old baseline, unstamped type, no current schema) is
- * `false`, which keeps today's "appeared since record" drift.
+ * #2004: build the test for whether an entry-less undeclared value on a complete resource
+ * belongs to a property AWS added to the type's registry schema after the record:
+ *  - top level: the baseline stamped the type's schema (`schemaProperties`), the finding's
+ *    top-level property is NOT in that stamp, and it IS in the schema fetched this run;
+ *  - nested: the type also carries a `schemaPropertyPaths` stamp, and an ancestor-or-self
+ *    schema path of the finding (depth >= 2, `[id]` -> `*`) is NOT in it and IS in the
+ *    current nested paths. A path beyond what the schema knows (a free-form map key) is never
+ *    new by itself, and a type without a nested stamp keeps today's nested drift;
+ *  - pending: a value at or under a `schemaPropertiesPending` entry of THIS resource.
+ * Any missing input (old baseline, unstamped type, no current schema) is `false`, which keeps
+ * today's "appeared since record" drift. Sets are built once per type / logicalId, so each
+ * finding costs O(path depth), never a scan of the stamp.
  */
-function isNewSchemaProperty(
-  f: Finding,
+function newSchemaPropertyTest(
   baseline: BaselineFile,
-  current: Record<string, readonly string[]> | undefined
-): boolean {
-  const stamped = ownEntry(baseline.schemaProperties, f.resourceType);
-  const now = ownEntry(current, f.resourceType);
-  if (stamped === undefined || now === undefined) return false;
-  const prop = topLevelProperty(f.path);
-  if (!now.includes(prop)) return false;
-  if (!stamped.includes(prop)) return true;
-  // a value the stamp gained while THIS resource's value there went uncaptured (per resource,
-  // per path: a recorded or since-unset child of the same property is watched as usual)
-  const pending = ownEntry(baseline.schemaPropertiesPending, f.logicalId) ?? [];
-  return pending.some((e) => f.path === e || isPathUnder(f.path, e));
+  current: Record<string, readonly string[]> | undefined,
+  currentPaths: Record<string, readonly string[]> | undefined
+): (f: Finding) => boolean {
+  type Sets = {
+    stamped: Set<string> | undefined;
+    now: Set<string> | undefined;
+    stampedPaths: Set<string> | undefined;
+    nowPaths: Set<string> | undefined;
+  };
+  const toSet = (a: readonly string[] | undefined): Set<string> | undefined =>
+    a === undefined ? undefined : new Set(a);
+  const byType = new Map<string, Sets>();
+  const typeSets = (type: string): Sets => {
+    let t = byType.get(type);
+    if (!t) {
+      t = {
+        stamped: toSet(ownEntry(baseline.schemaProperties, type)),
+        now: toSet(ownEntry(current, type)),
+        stampedPaths: toSet(ownEntry(baseline.schemaPropertyPaths, type)),
+        nowPaths: toSet(ownEntry(currentPaths, type)),
+      };
+      byType.set(type, t);
+    }
+    return t;
+  };
+  const byLogical = new Map<string, Set<string>>();
+  const pendingSet = (logicalId: string): Set<string> => {
+    let p = byLogical.get(logicalId);
+    if (!p) {
+      p = new Set(ownEntry(baseline.schemaPropertiesPending, logicalId) ?? []);
+      byLogical.set(logicalId, p);
+    }
+    return p;
+  };
+  return (f) => {
+    const t = typeSets(f.resourceType);
+    if (t.stamped === undefined || t.now === undefined) return false;
+    const schemaPath = toSchemaPath(f.path);
+    const prefixes = schemaPathPrefixes(schemaPath);
+    const prop = prefixes[0]!;
+    if (!t.now.has(prop)) return false;
+    if (!t.stamped.has(prop)) return true;
+    if (t.stampedPaths !== undefined && t.nowPaths !== undefined)
+      for (let i = 1; i < prefixes.length; i++)
+        if (t.nowPaths.has(prefixes[i]!) && !t.stampedPaths.has(prefixes[i]!)) return true;
+    // a value the stamp gained while THIS resource's value there went uncaptured (per resource,
+    // per path: a recorded or since-unset child of the same property is watched as usual)
+    const pending = pendingSet(f.logicalId);
+    if (pending.size === 0) return false;
+    if (pending.has(f.path)) return true;
+    for (let i = 0; i < f.path.length; i++) {
+      const c = f.path[i];
+      if ((c === '.' || c === '[') && pending.has(f.path.slice(0, i))) return true;
+    }
+    // a schema-path entry (`P.*.A`) gained while the model went unread
+    return prefixes.some((p) => p.includes('*') && pending.has(p));
+  };
 }
 
 /**
@@ -1923,6 +2065,11 @@ export function applyBaseline(
   const recorded = baseline.recorded;
   const complete = new Set(baseline.completeResources ?? []); // v1 file: nothing complete
   const enumeratedParents = baseline.enumeratedParents ?? []; // pre-#1737 file: no confirms
+  const isNewSchemaProperty = newSchemaPropertyTest(
+    baseline,
+    opts.currentSchemaProperties,
+    opts.currentSchemaPropertyPaths
+  );
   const kept: Finding[] = [];
   // #675: current template's logical-id set (optional). Recorded entries for a logicalId
   // NOT in it belong to a resource removed from the template — folded, never surfaced.
@@ -2145,7 +2292,7 @@ export function applyBaseline(
       // REPLACED resource's completeness belongs to the OLD physical resource, so an
       // undeclared value on the new one is NOT "appeared since record" — fall through to
       // unrecorded (the user never recorded the replacement).
-      if (isNewSchemaProperty(f, baseline, opts.currentSchemaProperties)) {
+      if (isNewSchemaProperty(f)) {
         // #2004: AWS added this property to the type's registry schema AFTER the record and
         // Cloud Control began returning it — the value was always in effect and only became
         // readable, so it is inventory to review, not an out-of-band change. The next record

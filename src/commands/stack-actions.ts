@@ -564,7 +564,7 @@ export interface RecordResult {
  * Exported for the wiring test.
  */
 export function revertBaselineOpts(
-  desired: Pick<Desired, 'resources' | 'schemaPropertiesByType'>
+  desired: Pick<Desired, 'resources' | 'schemaPropertiesByType' | 'schemaPropertyPathsByType'>
 ): ApplyBaselineOptions {
   return {
     declaredByLogical: declaredKeysByLogical(desired.resources),
@@ -572,6 +572,7 @@ export function revertBaselineOpts(
     constructPathByLogical: constructPathsByLogical(desired.resources),
     allLogicalIds: desired.resources.map((r) => r.logicalId),
     currentSchemaProperties: desired.schemaPropertiesByType,
+    currentSchemaPropertyPaths: desired.schemaPropertyPathsByType,
   };
 }
 
@@ -816,6 +817,7 @@ export async function recordStack(p: RecordStackParams): Promise<RecordResult> {
       // #2004: the per-type registry-schema property names fetched this run, stamped so a
       // later check can tell a property AWS added after this record from an OOB appearance.
       schemaProperties: desired.schemaPropertiesByType,
+      schemaPropertyPaths: desired.schemaPropertyPathsByType,
       templateTypeByLogical: new Map(desired.resources.map((r) => [r.logicalId, r.resourceType])),
       modelReadLogicalIds: desired.modelReadLogicalIds,
       // declared models so the recordable-generated content hashes (Lambda CodeSha256,

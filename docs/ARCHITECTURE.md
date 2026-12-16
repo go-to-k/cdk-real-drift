@@ -986,7 +986,8 @@ replace it — lives in [why-a-baseline-file.md](why-a-baseline-file.md).
   "observedDefaults": [ { "logicalId", "resourceType", "path" }, ... ],
   "enumeratedParents": [ { "logicalId", "resourceType" }, ... ],
   "schemaProperties": { "<resourceType>": [ "<top-level schema property>", ... ] },
-  "schemaPropertiesPending": { "<logicalId>": [ "<property or value path not yet captured>" ] } }
+  "schemaPropertiesPending": { "<logicalId>": [ "<property or value path not yet captured>" ] },
+  "schemaPropertyPaths": { "<resourceType>": [ "<nested schema path, e.g. A.B or A.*.B>", ... ] } }
 ```
 
 `observedDefaults` (additive, optional — #1637) records the CURATED top-level paths
@@ -1080,10 +1081,31 @@ paths under it, so a record that captures the value (or reads it unset) clears i
 IGNORED never-recorded value does not create a pending entry that matters: the existing
 #1078 rule takes its whole resource out of `completeResources`, so every entry-less
 value on that resource is `unrecorded` anyway. Map lookups use own keys only, so a
-logicalId like `constructor` is safe. Nested additions under an existing property are out of scope (the
-stamp is top-level only), as are the `added`-tier and `observedDefaults` mechanisms
-(neither keys on a schema property). An old baseline or an unstamped type keeps the
-pre-#2004 behavior.
+logicalId like `constructor` is safe. The `added`-tier and `observedDefaults`
+mechanisms are out of scope (neither keys on a schema property). An old baseline or an
+unstamped type keeps the pre-#2004 behavior.
+
+**Nested schema paths.** AWS also adds sub-properties under an EXISTING property
+(Aurora `ServerlessV2ScalingConfiguration.SecondsUntilAutoPause`). `record` therefore
+also stamps `schemaPropertyPaths`: per type, the NESTED property paths of the schema
+(depth >= 2, dotted, `*` for an array item; `SchemaInfo.propertyPaths`, built by the
+same `$ref`-resolving, cycle-guarded schema walk as the default / free-form-map
+collectors in `schema-strip.ts`). The walk stops at free-form objects
+(`patternProperties` / `additionalProperties` maps): their keys are user data, never
+schema paths. A schema above `MAX_STAMPED_NESTED_PATHS` (2,000; only QuickSight
+Analysis / Dashboard measured above it, at ~27,000) is not nested-stamped. The stamp
+follows the same union / carry-over / prune / omit-when-empty rules as
+`schemaProperties`. On check, a finding path maps to a schema path (`[Key=x]` / `[0]`
+-> `*`); if any ancestor-or-self schema path of depth >= 2 is absent from the type's
+nested stamp and present in `currentSchemaPropertyPaths`, the value is new-schema
+inventory exactly as above. A path the current schema does not know (a free-form map
+key) is never new by itself, and a type without a nested stamp (a baseline written
+before it) keeps the nested drift. Pending is unchanged: a declined or unread value
+under a newly stamped nested path pends its own value path; when the resource's model
+went unread, the gained schema path itself is pending, and its `*` segment matches any
+element until a record narrows it to the uncaptured elements. Every membership test
+reads Sets built once per type and per resource, so a check costs O(path depth) per
+finding.
 
 `accountId` is in the **filename**, not just a field (R21): the same stack name
 deployed to dev + prod (the very common `env: { account: PERSONAL || SHARED }` CDK

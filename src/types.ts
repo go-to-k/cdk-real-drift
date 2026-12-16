@@ -252,6 +252,12 @@ export interface SchemaInfo {
   // Optional: set by parseSchema only — EMPTY (DescribeType failure) and revived corpus
   // schemas leave it undefined, and such a type is never stamped.
   propertyNames?: string[];
+  // #2004: the schema's NESTED property paths (depth >= 2, dotted, `*` for an array item,
+  // $ref resolved, stopping at free-form maps), sorted. `record` stamps them per type
+  // (`schemaPropertyPaths`) so a sub-property AWS added under an EXISTING property is told
+  // from an out-of-band appearance. Same "real schema body only" rule as propertyNames, and
+  // left undefined above MAX_STAMPED_NESTED_PATHS.
+  propertyPaths?: string[];
 }
 
 export interface ResolverContext {
