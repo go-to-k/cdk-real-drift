@@ -887,18 +887,24 @@ only when non-zero — unrecorded values are named as such, never folded into
     of findings splits into one `cc` item and one `sdk` item.
   - **Group-scoped SDK writers** (`SDK_GROUP_WRITERS`, #2005): a CC-writable type
     where SEVERAL top-level properties must change together in ONE native call, and
-    only when a `trigger` property itself drifted. An `AWS::RDS::DBCluster` whose
-    `EnableVPCNetworking` drifted batches it with `EnableInternetAccessGateway` /
-    `EnableIAMDatabaseAuthentication` into one `rds:ModifyDBCluster`, because RDS
-    validates the networking mode as a unit (three CC removes are rejected). Back
-    into a VPC the call also carries the declared `DBSubnetGroupName`,
-    `VpcSecurityGroupIds`, master-user auth type `password` and the LITERAL declared
-    `MasterUserPassword`; with no literal password (Secrets Manager-managed, a
-    dynamic reference, a NoEcho parameter) or no resolvable subnet group the plan
-    reports it not-revertable with the manual command. Out of a VPC (an express
-    cluster, whose derived default is gateway mode) it sets the gateway, IAM auth and
-    master-user auth type `iam-db-auth`. The writer aborts without writing when the
-    live flags no longer match what `check` saw. A lone IAM-auth drift stays on CC.
+    only when a `trigger` property itself drifted (and is revertable — an unrecorded
+    trigger without `--remove-unrecorded` refuses the group's other paths too). An
+    `AWS::RDS::DBCluster` whose `EnableVPCNetworking` drifted batches it with
+    `EnableInternetAccessGateway` / `EnableIAMDatabaseAuthentication` /
+    `VpcSecurityGroupIds` into one `rds:ModifyDBCluster`, because RDS validates the
+    networking mode as a unit. The item is ONE atomic transition: at plan time the
+    spec's `finalize` either refuses it (one not-revertable entry per resource, with
+    the manual command) or appends every implied write as a `listed` contract op the
+    printed plan names (subnet group, security groups or "RDS attaches the VPC default
+    security group" when none is declared, the forced flags, master-user auth type, and
+    "MasterUserPassword -> re-send the template's literal"), each guarded one carrying
+    its check-time value. The trigger op pins the item's complete op set, so a partial
+    selection refuses; the writer writes exactly those ops, aborts without writing when
+    any guarded property changed since `check`, and redacts the declared password from
+    any error. Back into a VPC it needs a literal `MasterUserPassword` (unless the
+    template declares `MasterUserAuthenticationType: iam-db-auth`) and a resolvable
+    subnet group and security-group list; out of a VPC (an express cluster) it sets the
+    gateway, IAM auth and `iam-db-auth`, and the security groups go with the VPC.
 - **Not revertable (reported honestly, never silently skipped)**:
   (`AWS::Lambda::Permission` and `AWS::Budgets::Budget` USED to head this list; both
   graduated to SDK writers once their readers grew full projections — Budgets via

@@ -477,7 +477,11 @@ export function revertSelectMessage(stackName: string, region: string): string {
  * AWS; this is purely the user-facing intent count. Pure + exported for unit tests.
  */
 export function realOpCount(plan: RevertPlan): number {
-  return plan.items.reduce((n, i) => n + i.ops.filter((op) => !isContractOp(op)).length, 0);
+  // #2005: a `listed` contract op is an implied write the plan names — it counts.
+  return plan.items.reduce(
+    (n, i) => n + i.ops.filter((op) => !isContractOp(op) || op.listed === true).length,
+    0
+  );
 }
 
 // ---- record ----
@@ -1042,7 +1046,10 @@ export function formatPlan(
     // #967: a CONTRACT op (null-husk strip) is plumbing, not a user-chosen revert — omit
     // it from the itemized plan (it is not counted or selectable either). A resource whose
     // only ops are contract ops never reaches here: filterRevertPlan drops such an item.
-    const humans = item.ops.filter((op) => !isContractOp(op)).map((op) => op.human);
+    // #2005: a `listed` contract op is an implied AWS write the confirmed plan must name.
+    const humans = item.ops
+      .filter((op) => !isContractOp(op) || op.listed === true)
+      .map((op) => op.human);
     if (g) g.humans.push(...humans);
     else
       planByResource.set(item.logicalId, {
@@ -1950,7 +1957,15 @@ export function availableActions(
   findings: Finding[],
   baseline: BaselineFile | undefined,
   schemas: Map<string, SchemaInfo>,
-  removeUnrecorded: boolean
+  removeUnrecorded: boolean,
+  // #2005: the declared model + raw live model per logical id, so a plan whose revertability
+  // depends on declared intent (the RDS cluster VPC restore needs the literal password)
+  // judges it exactly as `revert` will. Omitted = none (legacy callers / tests).
+  context: {
+    declaredForLogical?: (logicalId: string) => Record<string, unknown> | undefined;
+    liveByLogical?: Map<string, Record<string, unknown>>;
+    identity?: { accountId: string; region: string };
+  } = {}
 ): Actions {
   const recordable = findings.some((f) => f.tier === 'undeclared' || f.tier === 'added');
   // R141: with NO baseline file yet, `record` is ALWAYS offered — it writes the initial
@@ -1968,6 +1983,6 @@ export function availableActions(
   const ignore = findings.some(
     (f) => f.tier === 'declared' || f.tier === 'undeclared' || f.tier === 'added'
   );
-  const plan = buildRevertPlan(findings, baseline, { removeUnrecorded, schemas });
+  const plan = buildRevertPlan(findings, baseline, { removeUnrecorded, schemas, ...context });
   return { record, ignore, revert: plan.items.length > 0 };
 }

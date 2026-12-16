@@ -854,6 +854,13 @@ export interface PatchOp {
   // invariants: a real revert op can never be sent without its coupled contract op, and
   // a contract op can never be sent alone as a user-chosen write.
   contract?: boolean;
+  // #2005: a CONTRACT op that is nonetheless a real AWS write the plan must NAME (an implied
+  // write of an atomic group transition — the subnet group, the master password re-send).
+  // Listed in the printed plan; still never a selectable row and never sent alone.
+  listed?: boolean;
+  // #2005: on an atomic group item's trigger op — the item's COMPLETE op-path set as planned.
+  // The writer refuses when any is missing (a partial selection must not shrink the write).
+  atomicPaths?: string[];
   human: string; // one-line description for the plan display
 }
 
@@ -1315,18 +1322,18 @@ export function buildRevertPlan(
   // (logicalId, arrayPath) pairs already emitted so N element findings yield ONE op.
   const wholeArrayEmitted = new Set<string>();
   // #2005: resources whose group-scoped SDK writer (SDK_GROUP_WRITERS) is triggered — a
-  // finding at the spec's trigger path is in this plan's input. Keyed by logicalId -> that
-  // finding, plus the check-time value of every finding the group owns.
-  const groupTriggered = new Map<string, { trigger: Finding; actuals: Map<string, unknown> }>();
+  // finding at the spec's trigger path is in this plan's input AND revertable. A trigger the
+  // unrecorded guard below refuses BLOCKS the group instead: its other paths cannot be
+  // reverted on their own (RDS rejects them while the networking mode is still changed).
+  const groupTriggered = new Set<string>();
+  const groupBlocked = new Set<string>();
   for (const f of findings) {
     const spec = SDK_GROUP_WRITERS[f.resourceType];
-    if (!spec || (f.tier !== 'declared' && f.tier !== 'undeclared')) continue;
-    if (f.path === spec.trigger)
-      groupTriggered.set(f.logicalId, { trigger: f, actuals: new Map() });
-  }
-  for (const f of findings) {
-    const g = groupTriggered.get(f.logicalId);
-    if (g && SDK_GROUP_WRITERS[f.resourceType]?.paths.has(f.path)) g.actuals.set(f.path, f.actual);
+    if (!spec || f.path !== spec.trigger) continue;
+    if (f.tier !== 'declared' && f.tier !== 'undeclared') continue;
+    if (f.tier === 'undeclared' && f.unrecorded && !opts.removeUnrecorded)
+      groupBlocked.add(f.logicalId);
+    else groupTriggered.add(f.logicalId);
   }
 
   for (let f of findings) {
@@ -1671,20 +1678,17 @@ export function buildRevertPlan(
     // #2005: a group-scoped SDK writer batches every finding at its paths into ONE sdk item,
     // but only when the trigger finding is in the plan (else they stay on Cloud Control).
     const groupSpec = SDK_GROUP_WRITERS[f.resourceType];
-    const groupHit = groupSpec?.paths.has(f.path) ? groupTriggered.get(f.logicalId) : undefined;
-    const groupScoped = !SDK_WRITERS[f.resourceType] && !propScoped && groupHit !== undefined;
-    if (groupScoped && groupSpec?.refuse) {
-      const reason = groupSpec.refuse(
-        opts.declaredForLogical?.(f.logicalId) ?? {},
-        { physicalId: f.physicalId ?? f.logicalId, region: opts.identity?.region ?? '<region>' },
-        groupHit.trigger.actual,
-        groupHit.actuals
-      );
-      if (reason !== undefined) {
-        notRevertable.push({ displayId, resourceType: f.resourceType, path: f.path, reason });
-        continue;
-      }
+    const inGroup = !SDK_WRITERS[f.resourceType] && !propScoped && !!groupSpec?.paths.has(f.path);
+    if (inGroup && groupBlocked.has(f.logicalId)) {
+      notRevertable.push({
+        displayId,
+        resourceType: f.resourceType,
+        path: f.path,
+        reason: `reverts only together with ${groupSpec!.trigger}, which is unrecorded — record it if the live value is right, or --remove-unrecorded to revert both`,
+      });
+      continue;
     }
+    const groupScoped = inGroup && groupTriggered.has(f.logicalId);
     // A nested-path SDK writer (SDK_NESTED_WRITERS) reverts a DEEP sub-field its predicate
     // matches (e.g. ApiGateway Method integration knobs). Unlike propScoped, every matching
     // nested op of one resource batches into ONE sdk item (no path suffix in the key below) —
@@ -1854,6 +1858,33 @@ export function buildRevertPlan(
       }
     }
     itemsByLogical.set(key, item);
+  }
+
+  // #2005: a group-scoped sdk item is ONE atomic transition. Its spec decides, from the
+  // declared model and the raw live model, either to refuse it (ONE not-revertable entry per
+  // resource, carrying the manual command) or to append the implied writes the native call
+  // makes (listed in the plan, never separately selectable) and pin the item's full op set.
+  for (const [key, item] of [...itemsByLogical]) {
+    if (!key.endsWith(' group')) continue;
+    const spec = SDK_GROUP_WRITERS[item.resourceType];
+    if (!spec) continue;
+    const res = spec.finalize(item.ops, {
+      declared: opts.declaredForLogical?.(item.logicalId) ?? {},
+      liveRaw: opts.liveByLogical?.get(item.logicalId),
+      physicalId: item.physicalId,
+      region: opts.identity?.region ?? '<region>',
+    });
+    if ('refuse' in res) {
+      itemsByLogical.delete(key);
+      notRevertable.push({
+        displayId: item.displayId,
+        resourceType: item.resourceType,
+        path: item.ops.map((o) => o.path.replace(/^\//, '')).join(', '),
+        reason: res.refuse,
+      });
+    } else {
+      item.ops = res.ops;
+    }
   }
 
   // #641 symptom 2: a Cloud Control UpdateResource patch is applied by CC to its OWN

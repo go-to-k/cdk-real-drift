@@ -6,131 +6,184 @@ import {
 } from '@aws-sdk/client-rds';
 import { mockClient } from 'aws-sdk-client-mock';
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
+import {
+  availableActions,
+  filterRevertPlan,
+  formatPlan,
+  realOpCount,
+} from '../src/commands/stack-actions.js';
 import { UNRESOLVED } from '../src/normalize/intrinsic-resolver.js';
 import type { OverrideCtx } from '../src/read/overrides.js';
-import { buildRevertPlan, type PatchOp } from '../src/revert/plan.js';
-import { resolveSdkWriter, SDK_GROUP_WRITERS } from '../src/revert/writers.js';
+import { buildRevertPlan, type PatchOp, type RevertPlan } from '../src/revert/plan.js';
+import {
+  rdsClusterNetworkingFinalize,
+  resolveSdkWriter,
+  SDK_GROUP_WRITERS,
+} from '../src/revert/writers.js';
 import type { Finding } from '../src/types.js';
 
 // #2005: an out-of-band move of an Aurora PostgreSQL cluster between VPC networking and
-// internet-access-gateway mode cannot be reverted as three Cloud Control removes — RDS
-// validates the networking mode as ONE ModifyDBCluster, which also needs the subnet group
-// and the master-user auth type (and a password when going back into a VPC).
+// internet-access-gateway mode is reverted as ONE atomic ModifyDBCluster: the plan names
+// every property the call writes, each guarded one carries its check-time value, and the
+// writer writes exactly the planned ops (a partial selection refuses).
 
 const rds = mockClient(RDSClient);
 const T = 'AWS::RDS::DBCluster';
 const ID = 'stack-cluster-abc';
+const REGION = 'ap-northeast-1';
+const PW = 'Literal-Pass-123';
 const writer = SDK_GROUP_WRITERS[T]!.writer;
 
-const VPC_DECLARED = {
+const VPC_DECLARED: Record<string, unknown> = {
   Engine: 'aurora-postgresql',
   DBSubnetGroupName: 'stack-subnets-xyz',
   MasterUsername: 'cdkrd',
-  MasterUserPassword: 'Literal-Pass-123',
+  MasterUserPassword: PW,
   VpcSecurityGroupIds: ['sg-0123'],
 };
-const EXPRESS_DECLARED = { Engine: 'aurora-postgresql', WithExpressConfiguration: true };
+const EXPRESS_DECLARED: Record<string, unknown> = {
+  Engine: 'aurora-postgresql',
+  WithExpressConfiguration: true,
+};
+// Raw live (Cloud Control) models at check time.
+const GATEWAY_RAW = {
+  EnableVPCNetworking: false,
+  EnableInternetAccessGateway: true,
+  EnableIAMDatabaseAuthentication: true,
+  VpcSecurityGroupIds: [],
+  DBSubnetGroupName: 'stack-subnets-xyz',
+};
+const VPC_RAW = {
+  EnableVPCNetworking: true,
+  EnableInternetAccessGateway: false,
+  EnableIAMDatabaseAuthentication: false,
+  VpcSecurityGroupIds: ['sg-user'],
+  DBSubnetGroupName: 'user-subnets',
+};
+// The same states as DescribeDBClusters reports them.
+const GATEWAY_LIVE: Partial<DBCluster> = {
+  VPCNetworkingEnabled: false,
+  InternetAccessGatewayEnabled: true,
+  IAMDatabaseAuthenticationEnabled: true,
+  VpcSecurityGroups: [],
+  DBSubnetGroup: 'stack-subnets-xyz',
+};
+const VPC_LIVE: Partial<DBCluster> = {
+  VPCNetworkingEnabled: true,
+  InternetAccessGatewayEnabled: false,
+  IAMDatabaseAuthenticationEnabled: false,
+  VpcSecurityGroups: [{ VpcSecurityGroupId: 'sg-user', Status: 'active' }],
+  DBSubnetGroup: 'user-subnets',
+};
 
 const ctx = (declared: Record<string, unknown>): OverrideCtx => ({
   physicalId: ID,
   declared,
-  region: 'ap-northeast-1',
+  region: REGION,
   accountId: '123456789012',
   resourceType: T,
-});
-const removeOp = (path: string, prior: unknown): PatchOp => ({
-  op: 'remove',
-  path: `/${path}`,
-  prior,
-  human: '',
-});
-const addOp = (path: string, value: unknown, prior: unknown): PatchOp => ({
-  op: 'add',
-  path: `/${path}`,
-  value,
-  prior,
-  human: '',
 });
 const describes = (c: Partial<DBCluster>): void => {
   rds.on(DescribeDBClustersCommand).resolves({ DBClusters: [{ DBClusterIdentifier: ID, ...c }] });
 };
-const GATEWAY_LIVE = {
-  VPCNetworkingEnabled: false,
-  InternetAccessGatewayEnabled: true,
-  IAMDatabaseAuthenticationEnabled: true,
-};
-const VPC_LIVE = {
-  VPCNetworkingEnabled: true,
-  InternetAccessGatewayEnabled: false,
-  IAMDatabaseAuthenticationEnabled: false,
-};
-const disableOps = (): PatchOp[] => [
-  removeOp('EnableInternetAccessGateway', true),
-  removeOp('EnableVPCNetworking', false),
-  removeOp('EnableIAMDatabaseAuthentication', true),
+const F = (path: string, actual: unknown, over: Partial<Finding> = {}): Finding => ({
+  tier: 'undeclared',
+  logicalId: 'Cluster',
+  physicalId: ID,
+  resourceType: T,
+  path,
+  actual,
+  ...over,
+});
+const disabled = (): Finding[] => [
+  F('EnableInternetAccessGateway', true),
+  F('EnableVPCNetworking', false),
+  F('EnableIAMDatabaseAuthentication', true),
 ];
+const movedIntoVpc = (): Finding[] => [
+  F('EnableVPCNetworking', true),
+  F('EnableInternetAccessGateway', false),
+  F('EnableIAMDatabaseAuthentication', false),
+];
+const plan = (
+  findings: Finding[],
+  declared: Record<string, unknown>,
+  liveRaw: Record<string, unknown> | undefined,
+  removeUnrecorded = true
+): RevertPlan =>
+  buildRevertPlan(findings, undefined, {
+    removeUnrecorded,
+    identity: { accountId: '123456789012', region: REGION },
+    declaredForLogical: () => declared,
+    ...(liveRaw && { liveByLogical: new Map([['Cluster', liveRaw]]) }),
+  });
+const onlyOps = (p: RevertPlan): PatchOp[] => {
+  expect(p.notRevertable).toEqual([]);
+  expect(p.items).toHaveLength(1);
+  expect(p.items[0]!.kind).toBe('sdk');
+  return p.items[0]!.ops;
+};
+const errorOf = (p: Promise<unknown>): Promise<string | undefined> =>
+  p.then(
+    () => undefined,
+    (e: Error) => e.message
+  );
 
 beforeEach(() => rds.reset());
 
-describe('RDS DBCluster networking writer (#2005)', () => {
-  it('VPC cluster disabled out of band: ONE ModifyDBCluster back into the VPC with subnet group, password and SGs', async () => {
-    describes(GATEWAY_LIVE);
-    rds.on(ModifyDBClusterCommand).resolves({});
-    await writer(ctx(VPC_DECLARED), disableOps());
-    const calls = rds.commandCalls(ModifyDBClusterCommand);
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.args[0].input).toEqual({
-      DBClusterIdentifier: ID,
-      ApplyImmediately: true,
-      EnableVPCNetworking: true,
-      DBSubnetGroupName: 'stack-subnets-xyz',
-      EnableInternetAccessGateway: false,
-      EnableIAMDatabaseAuthentication: false,
-      MasterUserAuthenticationType: 'password',
-      MasterUserPassword: 'Literal-Pass-123',
-      VpcSecurityGroupIds: ['sg-0123'],
-    });
-  });
-
-  it('IAM auth recorded ON (no IAM op): the restore leaves IAM auth unchanged', async () => {
-    describes(GATEWAY_LIVE);
-    rds.on(ModifyDBClusterCommand).resolves({});
-    await writer(ctx(VPC_DECLARED), [
-      removeOp('EnableInternetAccessGateway', true),
-      removeOp('EnableVPCNetworking', false),
+describe('plan: one atomic item naming every write (#2005)', () => {
+  it('VPC restore lists the implied writes, including the password re-send', () => {
+    const p = plan(disabled(), VPC_DECLARED, GATEWAY_RAW);
+    const ops = onlyOps(p);
+    expect(ops.map((o) => o.path).sort()).toEqual([
+      '/DBSubnetGroupName',
+      '/EnableIAMDatabaseAuthentication',
+      '/EnableInternetAccessGateway',
+      '/EnableVPCNetworking',
+      '/MasterUserAuthenticationType',
+      '/MasterUserPassword',
+      '/VpcSecurityGroupIds',
     ]);
-    const input = rds.commandCalls(ModifyDBClusterCommand)[0]!.args[0].input;
-    expect(input.EnableIAMDatabaseAuthentication).toBeUndefined();
-    expect(input.EnableVPCNetworking).toBe(true);
+    const text = formatPlan('S', REGION, p, { verbose: false }).join('\n');
+    expect(text).toContain("MasterUserPassword -> re-send the template's literal");
+    expect(text).toContain('master-user auth -> password');
+    expect(text).toContain('DBSubnetGroupName -> stack-subnets-xyz');
+    expect(text).toContain('VpcSecurityGroupIds -> ["sg-0123"]');
+    expect(text).not.toContain(PW);
+    // the password itself is never carried on an op
+    expect(JSON.stringify(ops)).not.toContain(PW);
+    const trigger = ops.find((o) => o.path === '/EnableVPCNetworking')!;
+    expect(trigger.atomicPaths?.sort()).toEqual(ops.map((o) => o.path).sort());
+    expect(resolveSdkWriter(T, ops)).toBe(writer);
+    // the confirm / dry-run count includes the implied writes
+    expect(realOpCount(p)).toBe(7);
   });
 
-  it('express cluster moved INTO a VPC out of band: back to gateway mode with iam-db-auth, no password', async () => {
-    describes(VPC_LIVE);
-    rds.on(ModifyDBClusterCommand).resolves({});
-    // plan.ts derives the express defaults, so the ops are explicit adds.
-    await writer(ctx(EXPRESS_DECLARED), [
-      addOp('EnableVPCNetworking', false, true),
-      addOp('EnableInternetAccessGateway', true, false),
-      addOp('EnableIAMDatabaseAuthentication', true, false),
-    ]);
-    expect(rds.commandCalls(ModifyDBClusterCommand)[0]!.args[0].input).toEqual({
-      DBClusterIdentifier: ID,
-      ApplyImmediately: true,
-      EnableVPCNetworking: false,
-      EnableInternetAccessGateway: true,
-      EnableIAMDatabaseAuthentication: true,
-      MasterUserAuthenticationType: 'iam-db-auth',
-    });
+  it('undeclared security groups: the plan says RDS attaches the VPC default group', () => {
+    const { VpcSecurityGroupIds: _drop, ...noSg } = VPC_DECLARED;
+    const text = formatPlan('S', REGION, plan(disabled(), noSg, GATEWAY_RAW), {
+      verbose: false,
+    }).join('\n');
+    expect(text).toContain('RDS attaches the VPC default security group');
   });
 
-  it('express cluster with bare removes still derives gateway mode from WithExpressConfiguration', async () => {
-    describes(VPC_LIVE);
-    rds.on(ModifyDBClusterCommand).resolves({});
-    await writer(ctx(EXPRESS_DECLARED), [removeOp('EnableVPCNetworking', true)]);
-    const input = rds.commandCalls(ModifyDBClusterCommand)[0]!.args[0].input;
-    expect(input.EnableVPCNetworking).toBe(false);
-    expect(input.MasterUserAuthenticationType).toBe('iam-db-auth');
-    expect(input.MasterUserPassword).toBeUndefined();
+  it('a declared iam-db-auth master user restores without a password', () => {
+    const { MasterUserPassword: _drop, ...rest } = VPC_DECLARED;
+    const ops = onlyOps(
+      plan(
+        disabled().slice(0, 2),
+        { ...rest, MasterUserAuthenticationType: 'iam-db-auth' },
+        GATEWAY_RAW
+      )
+    );
+    expect(ops.find((o) => o.path === '/MasterUserAuthenticationType')!.value).toBe('iam-db-auth');
+    expect(ops.some((o) => o.path === '/MasterUserPassword')).toBe(false);
+  });
+
+  it('the declared VpcSecurityGroupIds drift joins the same item', () => {
+    const sg = F('VpcSecurityGroupIds', [], { tier: 'declared', desired: ['sg-0123'] });
+    const ops = onlyOps(plan([sg, ...disabled()], VPC_DECLARED, GATEWAY_RAW));
+    expect(ops.filter((o) => o.path === '/VpcSecurityGroupIds')).toHaveLength(1);
   });
 
   it.each([
@@ -149,212 +202,239 @@ describe('RDS DBCluster networking writer (#2005)', () => {
       { ...VPC_DECLARED, MasterUserPassword: undefined },
       /no literal MasterUserPassword/,
     ],
+    ['no subnet group', { ...VPC_DECLARED, DBSubnetGroupName: undefined }, /DBSubnetGroupName/],
     [
-      'no subnet group',
-      { ...VPC_DECLARED, DBSubnetGroupName: undefined },
-      /no resolvable DBSubnetGroupName/,
+      'unresolved security groups',
+      { ...VPC_DECLARED, VpcSecurityGroupIds: [UNRESOLVED] },
+      /VpcSecurityGroupIds do not resolve/,
     ],
-  ])('refuses (no write) with the manual command when %s', async (_n, declared, why) => {
-    describes(GATEWAY_LIVE);
-    rds.on(ModifyDBClusterCommand).resolves({});
-    const err = await writer(ctx(declared), disableOps()).then(
-      () => undefined,
-      (e: Error) => e.message
+  ])('refuses ONCE per resource, with the manual command, when %s', (_n, declared, why) => {
+    const p = plan(disabled(), declared, GATEWAY_RAW);
+    expect(p.items).toEqual([]);
+    expect(p.notRevertable).toHaveLength(1);
+    const reason = p.notRevertable[0]!.reason;
+    expect(reason).toMatch(why);
+    expect(reason).toContain(
+      `aws rds modify-db-cluster --region ${REGION} --db-cluster-identifier ${ID} --enable-vpc-networking`
     );
-    expect(err).toMatch(why);
-    expect(err).toContain(
-      `aws rds modify-db-cluster --region ap-northeast-1 --db-cluster-identifier ${ID} --enable-vpc-networking`
+    expect(reason).toContain('--no-enable-iam-database-authentication');
+    expect(reason).not.toContain(PW);
+  });
+
+  it('the manual command carries the declared security groups (placeholder when unresolved)', () => {
+    const resolved = plan(
+      disabled(),
+      { ...VPC_DECLARED, MasterUserPassword: undefined },
+      GATEWAY_RAW
     );
-    expect(err).toContain('--master-user-password <password>');
-    expect(err).not.toContain('Literal-Pass-123');
-    expect(rds.commandCalls(ModifyDBClusterCommand)).toHaveLength(0);
+    expect(resolved.notRevertable[0]!.reason).toContain('--vpc-security-group-ids sg-0123');
+    const unresolved = plan(
+      disabled(),
+      { ...VPC_DECLARED, VpcSecurityGroupIds: [UNRESOLVED] },
+      GATEWAY_RAW
+    );
+    expect(unresolved.notRevertable[0]!.reason).toContain(
+      '--vpc-security-group-ids <security-group-ids>'
+    );
   });
 
-  it('aborts without writing when the live flags changed since check', async () => {
-    describes(VPC_LIVE); // someone already restored it
-    rds.on(ModifyDBClusterCommand).resolves({});
-    await expect(writer(ctx(VPC_DECLARED), disableOps())).rejects.toThrow(/changed since check/);
-    expect(rds.commandCalls(ModifyDBClusterCommand)).toHaveLength(0);
-  });
-
-  it('aborts without writing when the live VPC mode is unknown', async () => {
-    describes({ ...GATEWAY_LIVE, VPCNetworkingEnabled: undefined });
-    rds.on(ModifyDBClusterCommand).resolves({});
-    await expect(
-      writer(ctx(VPC_DECLARED), [removeOp('EnableVPCNetworking', undefined)])
-    ).rejects.toThrow(/re-run check/);
-    expect(rds.commandCalls(ModifyDBClusterCommand)).toHaveLength(0);
-  });
-
-  it('refuses an IAM/gateway-only op set (EnableVPCNetworking deselected) without any AWS call', async () => {
-    await expect(
-      writer(ctx(VPC_DECLARED), [removeOp('EnableIAMDatabaseAuthentication', true)])
-    ).rejects.toThrow(/together with EnableVPCNetworking/);
-    expect(rds.commandCalls(DescribeDBClustersCommand)).toHaveLength(0);
-  });
-
-  it('refuses an op outside the three networking flags before any AWS call', async () => {
-    await expect(
-      writer(ctx(VPC_DECLARED), [...disableOps(), removeOp('Port', 5432)])
-    ).rejects.toThrow(/Port/);
-    expect(rds.calls()).toHaveLength(0);
-  });
-
-  it('a declared VpcSecurityGroupIds op (read back empty outside a VPC) rides the same call', async () => {
-    describes(GATEWAY_LIVE);
-    rds.on(ModifyDBClusterCommand).resolves({});
-    await writer(ctx(VPC_DECLARED), [
-      addOp('VpcSecurityGroupIds', ['sg-0123'], []),
-      ...disableOps(),
-    ]);
-    const calls = rds.commandCalls(ModifyDBClusterCommand);
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.args[0].input.VpcSecurityGroupIds).toEqual(['sg-0123']);
-    expect(calls[0]!.args[0].input.EnableVPCNetworking).toBe(true);
-  });
-
-  it('refuses a VpcSecurityGroupIds target that is not the resolved declared list', async () => {
-    describes(GATEWAY_LIVE);
-    rds.on(ModifyDBClusterCommand).resolves({});
-    await expect(
-      writer(ctx(VPC_DECLARED), [addOp('VpcSecurityGroupIds', ['sg-other'], []), ...disableOps()])
-    ).rejects.toThrow(/VpcSecurityGroupIds/);
-    expect(rds.commandCalls(ModifyDBClusterCommand)).toHaveLength(0);
-  });
-
-  it('refuses a VpcSecurityGroupIds op when the target is gateway mode', async () => {
-    describes(VPC_LIVE);
-    rds.on(ModifyDBClusterCommand).resolves({});
-    await expect(
-      writer(ctx(EXPRESS_DECLARED), [
-        addOp('VpcSecurityGroupIds', ['sg-0123'], []),
-        addOp('EnableVPCNetworking', false, true),
-      ])
-    ).rejects.toThrow(/cannot carry VpcSecurityGroupIds/);
-    expect(rds.commandCalls(ModifyDBClusterCommand)).toHaveLength(0);
-  });
-
-  it('resolveSdkWriter routes a networking-only op set to the group writer', () => {
-    expect(resolveSdkWriter(T, disableOps())).toBe(writer);
-    expect(resolveSdkWriter(T, [removeOp('Port', 1)])).toBeUndefined();
-  });
-});
-
-const F = (path: string, actual: unknown, over: Partial<Finding> = {}): Finding => ({
-  tier: 'undeclared',
-  logicalId: 'Cluster',
-  physicalId: ID,
-  resourceType: T,
-  path,
-  actual,
-  ...over,
-});
-const declaredFor = (d: Record<string, unknown>) => () => d;
-const OPTS = {
-  removeUnrecorded: true,
-  identity: { accountId: '123456789012', region: 'ap-northeast-1' },
-};
-
-describe('buildRevertPlan — RDS DBCluster networking group (#2005)', () => {
-  const disabled = [
-    F('EnableInternetAccessGateway', true),
-    F('EnableVPCNetworking', false),
-    F('EnableIAMDatabaseAuthentication', true),
-  ];
-
-  it('batches the three networking findings into ONE sdk item when EnableVPCNetworking drifted', () => {
-    const plan = buildRevertPlan(disabled, undefined, {
-      ...OPTS,
-      declaredForLogical: declaredFor(VPC_DECLARED),
-    });
-    expect(plan.notRevertable).toEqual([]);
-    expect(plan.items).toHaveLength(1);
-    expect(plan.items[0]!.kind).toBe('sdk');
-    expect(plan.items[0]!.ops.map((o) => o.path).sort()).toEqual([
-      '/EnableIAMDatabaseAuthentication',
-      '/EnableInternetAccessGateway',
-      '/EnableVPCNetworking',
-    ]);
-    expect(resolveSdkWriter(T, plan.items[0]!.ops)).toBe(writer);
-  });
-
-  it('the declared VpcSecurityGroupIds drift (empty outside a VPC) joins the same sdk item', () => {
-    // Live: as its own Cloud Control item it is rejected ("VPC networking is disabled but you
-    // specified a VpcSecurityGroupIds parameter"), so it must ride the networking call.
+  it('an unrecorded trigger without --remove-unrecorded blocks the declared SG drift (no doomed lone item)', () => {
     const sg = F('VpcSecurityGroupIds', [], { tier: 'declared', desired: ['sg-0123'] });
-    const plan = buildRevertPlan([sg, ...disabled], undefined, {
-      ...OPTS,
-      declaredForLogical: declaredFor(VPC_DECLARED),
-    });
-    expect(plan.notRevertable).toEqual([]);
-    expect(plan.items).toHaveLength(1);
-    expect(plan.items[0]!.kind).toBe('sdk');
-    expect(plan.items[0]!.ops.map((o) => o.path)).toContain('/VpcSecurityGroupIds');
+    const unrec = disabled().map((f) => ({ ...f, unrecorded: true }));
+    const p = plan([sg, ...unrec], VPC_DECLARED, GATEWAY_RAW, false);
+    expect(p.items).toEqual([]);
+    const sgEntry = p.notRevertable.find((n) => n.path === 'VpcSecurityGroupIds')!;
+    expect(sgEntry.reason).toMatch(/together with EnableVPCNetworking, which is unrecorded/);
   });
 
-  it('a lone VpcSecurityGroupIds drift (no VPC-mode change) stays on Cloud Control', () => {
-    const sg = F('VpcSecurityGroupIds', ['sg-x'], { tier: 'declared', desired: ['sg-0123'] });
-    const plan = buildRevertPlan([sg], undefined, {
-      ...OPTS,
-      declaredForLogical: declaredFor(VPC_DECLARED),
+  it('express cluster moved into a VPC: gateway mode, implied flags/auth, the SG remove is consumed', () => {
+    const sg = F('VpcSecurityGroupIds', ['sg-user']);
+    const ops = onlyOps(plan([sg, F('EnableVPCNetworking', true)], EXPRESS_DECLARED, VPC_RAW));
+    const byPath = Object.fromEntries(ops.map((o) => [o.path, [o.op, o.value]]));
+    expect(byPath).toEqual({
+      '/VpcSecurityGroupIds': ['remove', undefined],
+      '/EnableVPCNetworking': ['add', false],
+      '/EnableInternetAccessGateway': ['add', true],
+      '/EnableIAMDatabaseAuthentication': ['add', true],
+      '/MasterUserAuthenticationType': ['add', 'iam-db-auth'],
     });
-    expect(plan.items.map((i) => i.kind)).toEqual(['cc']);
+  });
+
+  it('express cluster without an SG finding: the detach is still listed', () => {
+    const ops = onlyOps(plan(movedIntoVpc(), EXPRESS_DECLARED, VPC_RAW));
+    const sgOp = ops.find((o) => o.path === '/VpcSecurityGroupIds')!;
+    expect(sgOp).toMatchObject({ op: 'remove', listed: true, prior: ['sg-user'] });
+  });
+
+  it('a lone IAM-auth or SG drift (no VPC-mode change) stays on Cloud Control', () => {
+    expect(
+      plan([F('EnableIAMDatabaseAuthentication', true)], VPC_DECLARED, VPC_RAW).items.map(
+        (i) => i.kind
+      )
+    ).toEqual(['cc']);
+    const sg = F('VpcSecurityGroupIds', ['sg-x'], { tier: 'declared', desired: ['sg-0123'] });
+    expect(plan([sg], VPC_DECLARED, VPC_RAW).items.map((i) => i.kind)).toEqual(['cc']);
   });
 
   it('a non-networking finding on the same cluster stays a separate Cloud Control item', () => {
-    const plan = buildRevertPlan([...disabled, F('Port', 5433)], undefined, {
-      ...OPTS,
-      declaredForLogical: declaredFor(VPC_DECLARED),
-    });
-    expect(plan.items.map((i) => i.kind).sort()).toEqual(['cc', 'sdk']);
-    expect(plan.items.find((i) => i.kind === 'cc')!.ops.map((o) => o.path)).toEqual(['/Port']);
+    const p = plan([...disabled(), F('Port', 5433)], VPC_DECLARED, GATEWAY_RAW);
+    expect(p.items.map((i) => i.kind).sort()).toEqual(['cc', 'sdk']);
   });
 
-  it('a lone IAM-auth drift (no VPC-mode change) stays on Cloud Control', () => {
-    const plan = buildRevertPlan([F('EnableIAMDatabaseAuthentication', true)], undefined, {
-      ...OPTS,
-      declaredForLogical: declaredFor(VPC_DECLARED),
+  it('availableActions offers Revert for a restorable cluster (declared model threaded)', () => {
+    const live = new Map([['Cluster', GATEWAY_RAW as Record<string, unknown>]]);
+    const withCtx = availableActions(disabled(), undefined, new Map(), true, {
+      declaredForLogical: () => VPC_DECLARED,
+      liveByLogical: live,
+      identity: { accountId: '123456789012', region: REGION },
     });
-    expect(plan.items).toHaveLength(1);
-    expect(plan.items[0]!.kind).toBe('cc');
-  });
-
-  it('a Secrets Manager-managed cluster is reported not-revertable with the manual command', () => {
-    const plan = buildRevertPlan(disabled, undefined, {
-      ...OPTS,
-      declaredForLogical: declaredFor({
+    expect(withCtx.revert).toBe(true);
+    const managed = availableActions(disabled(), undefined, new Map(), true, {
+      declaredForLogical: () => ({
         ...VPC_DECLARED,
         MasterUserPassword: undefined,
         ManageMasterUserPassword: true,
       }),
+      liveByLogical: live,
     });
-    expect(plan.items).toEqual([]);
-    expect(plan.notRevertable).toHaveLength(3);
-    for (const n of plan.notRevertable) {
-      expect(n.reason).toMatch(/Secrets Manager/);
-      expect(n.reason).toContain('--db-subnet-group-name stack-subnets-xyz');
-      expect(n.reason).toContain('--no-enable-iam-database-authentication');
-    }
+    expect(managed.revert).toBe(false);
+  });
+});
+
+describe('writer: writes exactly the planned ops (#2005)', () => {
+  const vpcRestoreOps = (declared = VPC_DECLARED): PatchOp[] =>
+    onlyOps(plan(disabled(), declared, GATEWAY_RAW));
+
+  it('VPC restore: ONE ModifyDBCluster with the subnet group, SGs, auth type and password', async () => {
+    describes(GATEWAY_LIVE);
+    rds.on(ModifyDBClusterCommand).resolves({});
+    await writer(ctx(VPC_DECLARED), vpcRestoreOps());
+    const calls = rds.commandCalls(ModifyDBClusterCommand);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.args[0].input).toEqual({
+      DBClusterIdentifier: ID,
+      ApplyImmediately: true,
+      EnableVPCNetworking: true,
+      DBSubnetGroupName: 'stack-subnets-xyz',
+      EnableInternetAccessGateway: false,
+      EnableIAMDatabaseAuthentication: false,
+      MasterUserAuthenticationType: 'password',
+      MasterUserPassword: PW,
+      VpcSecurityGroupIds: ['sg-0123'],
+    });
   });
 
-  it('express cluster moved into a VPC: one sdk item whose ops ADD the derived gateway-mode values', () => {
-    const plan = buildRevertPlan(
-      [
-        F('EnableVPCNetworking', true),
-        F('EnableInternetAccessGateway', false),
-        F('EnableIAMDatabaseAuthentication', false),
-      ],
-      undefined,
-      { ...OPTS, declaredForLogical: declaredFor(EXPRESS_DECLARED) }
+  it('IAM auth recorded ON (no IAM finding): the call leaves IAM auth unchanged', async () => {
+    describes(GATEWAY_LIVE);
+    rds.on(ModifyDBClusterCommand).resolves({});
+    await writer(
+      ctx(VPC_DECLARED),
+      onlyOps(plan(disabled().slice(0, 2), VPC_DECLARED, GATEWAY_RAW))
     );
-    expect(plan.notRevertable).toEqual([]);
-    expect(plan.items).toHaveLength(1);
-    expect(plan.items[0]!.kind).toBe('sdk');
-    const byPath = Object.fromEntries(plan.items[0]!.ops.map((o) => [o.path, [o.op, o.value]]));
-    expect(byPath).toEqual({
-      '/EnableVPCNetworking': ['add', false],
-      '/EnableInternetAccessGateway': ['add', true],
-      '/EnableIAMDatabaseAuthentication': ['add', true],
+    expect(
+      rds.commandCalls(ModifyDBClusterCommand)[0]!.args[0].input.EnableIAMDatabaseAuthentication
+    ).toBeUndefined();
+  });
+
+  it('express restore: gateway mode with iam-db-auth, no password, no SGs', async () => {
+    describes(VPC_LIVE);
+    rds.on(ModifyDBClusterCommand).resolves({});
+    const sg = F('VpcSecurityGroupIds', ['sg-user']);
+    await writer(
+      ctx(EXPRESS_DECLARED),
+      onlyOps(plan([sg, ...movedIntoVpc()], EXPRESS_DECLARED, VPC_RAW))
+    );
+    expect(rds.commandCalls(ModifyDBClusterCommand)[0]!.args[0].input).toEqual({
+      DBClusterIdentifier: ID,
+      ApplyImmediately: true,
+      EnableVPCNetworking: false,
+      EnableInternetAccessGateway: true,
+      EnableIAMDatabaseAuthentication: true,
+      MasterUserAuthenticationType: 'iam-db-auth',
     });
+  });
+
+  it('a partial selection (a real row deselected in the multiselect) refuses without any AWS call', async () => {
+    const p = plan(disabled(), VPC_DECLARED, GATEWAY_RAW);
+    const item = p.items[0]!;
+    const keep = new Set([`${item.logicalId}${item.kind}/EnableVPCNetworking`]);
+    const filtered = filterRevertPlan(p, keep);
+    // implied (listed contract) ops ride along; the deselected gateway / IAM rows are gone
+    expect(await errorOf(writer(ctx(VPC_DECLARED), filtered.items[0]!.ops))).toMatch(
+      /one atomic change/
+    );
+    expect(rds.calls()).toHaveLength(0);
+  });
+
+  it('ops that did not come from the planner (no atomicPaths) refuse', async () => {
+    const op: PatchOp = { op: 'remove', path: '/EnableVPCNetworking', prior: false, human: '' };
+    expect(await errorOf(writer(ctx(VPC_DECLARED), [op]))).toMatch(/one atomic change/);
+    expect(rds.calls()).toHaveLength(0);
+  });
+
+  it('without the trigger the writer refuses before any AWS call', async () => {
+    const ops = vpcRestoreOps().filter((o) => o.path !== '/EnableVPCNetworking');
+    expect(await errorOf(writer(ctx(VPC_DECLARED), ops))).toMatch(
+      /together with EnableVPCNetworking/
+    );
+    expect(rds.calls()).toHaveLength(0);
+  });
+
+  it.each([
+    ['VPC networking', { VPCNetworkingEnabled: true }],
+    ['the gateway', { InternetAccessGatewayEnabled: false }],
+    ['IAM auth', { IAMDatabaseAuthenticationEnabled: false }],
+    ['the security groups', { VpcSecurityGroups: [{ VpcSecurityGroupId: 'sg-new' }] }],
+    ['the subnet group', { DBSubnetGroup: 'other' }],
+  ])('aborts without writing when %s changed since check (VPC restore)', async (_n, change) => {
+    describes({ ...GATEWAY_LIVE, ...change });
+    rds.on(ModifyDBClusterCommand).resolves({});
+    expect(await errorOf(writer(ctx(VPC_DECLARED), vpcRestoreOps()))).toMatch(
+      /changed since check/
+    );
+    expect(rds.commandCalls(ModifyDBClusterCommand)).toHaveLength(0);
+  });
+
+  it('express restore aborts when IAM auth changed since check although there is no IAM finding', async () => {
+    describes({ ...VPC_LIVE, IAMDatabaseAuthenticationEnabled: true });
+    rds.on(ModifyDBClusterCommand).resolves({});
+    const ops = onlyOps(plan([F('EnableVPCNetworking', true)], EXPRESS_DECLARED, VPC_RAW));
+    expect(await errorOf(writer(ctx(EXPRESS_DECLARED), ops))).toMatch(
+      /EnableIAMDatabaseAuthentication changed since check/
+    );
+    expect(rds.commandCalls(ModifyDBClusterCommand)).toHaveLength(0);
+  });
+
+  it('redacts the declared password from an SDK error message', async () => {
+    describes(GATEWAY_LIVE);
+    rds
+      .on(ModifyDBClusterCommand)
+      .rejects(new Error(`InvalidParameterValue: bad MasterUserPassword ${PW} (twice: ${PW})`));
+    const msg = await errorOf(writer(ctx(VPC_DECLARED), vpcRestoreOps()));
+    expect(msg).toContain('<redacted>');
+    expect(msg).not.toContain(PW);
+  });
+
+  it('finalize refuses a VpcSecurityGroupIds target that is not the declared list', () => {
+    const sg: PatchOp = {
+      op: 'add',
+      path: '/VpcSecurityGroupIds',
+      value: ['sg-other'],
+      prior: [],
+      human: '',
+    };
+    const trigger: PatchOp = {
+      op: 'remove',
+      path: '/EnableVPCNetworking',
+      prior: false,
+      human: '',
+    };
+    const r = rdsClusterNetworkingFinalize([trigger, sg], {
+      declared: VPC_DECLARED,
+      liveRaw: GATEWAY_RAW,
+      physicalId: ID,
+      region: REGION,
+    });
+    expect('refuse' in r && r.refuse).toMatch(/not the resolved declared list/);
   });
 });

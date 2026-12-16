@@ -368,7 +368,11 @@ export async function resolveInteractively(p: ResolveParams): Promise<number> {
   // Nothing at THIS top menu exits with the current code; the menu stops appearing once no
   // action applies (e.g. the stack is clean, or only an AWS-mutating action ran).
   while (true) {
-    const actions = availableActions(reconciled, baseline, p.schemas, includeRemovals);
+    const actions = availableActions(reconciled, baseline, p.schemas, includeRemovals, {
+      declaredForLogical: (id) => p.desired.resources.find((r) => r.logicalId === id)?.declared,
+      liveByLogical: p.liveByLogical,
+      identity: { accountId: p.desired.accountId, region: p.region },
+    });
     if (!actions.record && !actions.ignore && !actions.revert) return code;
     const decidable = reconciled.filter((f) => applicableActions(f).length > 0);
     // R141: nothing to act on, but no baseline yet → Record establishes the day-1 baseline.
