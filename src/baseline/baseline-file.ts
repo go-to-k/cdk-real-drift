@@ -1813,7 +1813,7 @@ function declaredPathIsPromoted(
 }
 
 export const NEW_SCHEMA_PROPERTY_NOTE =
-  'new schema property, not yet recorded (AWS added it to the resource schema; review and record)';
+  'new schema property, not yet recorded (AWS added it to the resource schema; the next record records it)';
 
 /**
  * #2004: build the test for whether an entry-less undeclared value on a complete resource

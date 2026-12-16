@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 let offered: { value: string; label: string; selected: boolean }[] | undefined;
+const notes: string[] = [];
 let header = '';
 vi.mock('../src/commands/bulk-multiselect.js', () => ({
   bulkMultiselect: (
@@ -45,7 +46,7 @@ import type { Finding } from '../src/types.js';
 
 const ROLE = 'AWS::IAM::Role';
 const OLD = ['MaxSessionDuration', 'RoleName'];
-const NOW = [...OLD, 'MaxSigninSessionDuration'].sort();
+const NOW = [...OLD, 'MaxSigninSessionDuration', 'Policies'].sort();
 
 const desired = {
   stackName: 'Auto2004',
@@ -58,7 +59,7 @@ const desired = {
   rawTemplate: '{}',
   ctx: {},
   schemaPropertiesByType: { [ROLE]: NOW },
-  schemaPropertyPathsByType: { [ROLE]: ['Policies.*.PolicyName'] },
+  schemaPropertyPathsByType: { [ROLE]: ['Policies.*.PolicyName', 'Policies.*.NewSub'] },
 } as unknown as Desired;
 
 const prior: BaselineFile = {
@@ -70,7 +71,8 @@ const prior: BaselineFile = {
   templateHash: '',
   recorded: [],
   completeResources: ['Role'], // `Other` is not complete: its value is an ordinary decision
-  schemaProperties: { [ROLE]: OLD },
+  schemaProperties: { [ROLE]: [...OLD, 'Policies'] },
+  schemaPropertyPaths: { [ROLE]: ['Policies.*.PolicyName'] },
 };
 
 const newValue: Finding = {
@@ -79,6 +81,14 @@ const newValue: Finding = {
   resourceType: ROLE,
   path: 'MaxSigninSessionDuration',
   actual: 3600,
+};
+// a sub-property AWS added under an existing (stamped) property
+const nestedValue: Finding = {
+  tier: 'undeclared',
+  logicalId: 'Role',
+  resourceType: ROLE,
+  path: 'Policies[p1].NewSub',
+  actual: 'v',
 };
 const ordinary: Finding = {
   tier: 'undeclared',
@@ -106,7 +116,10 @@ describe('#2004 record auto-records new-schema values on every path', () => {
     offered = undefined;
     header = '';
     confirmed.length = 0;
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    notes.length = 0;
+    vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => {
+      notes.push(a.join(' '));
+    });
     vi.spyOn(console, 'log').mockImplementation(() => {});
   });
   afterEach(async () => {
@@ -114,16 +127,28 @@ describe('#2004 record auto-records new-schema values on every path', () => {
     process.chdir(cwd);
     await rm(dir, { recursive: true, force: true });
   });
-  const run = (findings: Finding[], extra: { yes?: boolean; preselectedKeys?: Set<string> } = {}) =>
+  const run = (
+    findings: Finding[],
+    extra: {
+      yes?: boolean;
+      interactive?: boolean;
+      preselectedKeys?: Set<string>;
+      notAutoRecordKeys?: Set<string>;
+    } = {}
+  ) =>
     recordStack({
       stackName: desired.stackName,
       region: desired.region,
       desired,
       findings,
       yes: extra.yes ?? false,
-      interactive: true,
+      interactive: extra.interactive ?? true,
       ...(extra.preselectedKeys && { preselectedKeys: extra.preselectedKeys }),
+      ...(extra.notAutoRecordKeys && { notAutoRecordKeys: extra.notAutoRecordKeys }),
     });
+  const autoNote = (n: number): string | undefined =>
+    notes.find((m) => m.includes(`+${n} new schema property value(s) recorded automatically`));
+  const ignored: Finding = { ...newValue, tier: 'ignored', ignoredFrom: 'undeclared' };
 
   it('identifies exactly the new-schema values', () => {
     expect([...newSchemaPropertyKeys([newValue, ordinary], prior, desired)]).toEqual([
@@ -147,8 +172,39 @@ describe('#2004 record auto-records new-schema values on every path', () => {
     expect(await recordedPaths()).toEqual(['Role.MaxSigninSessionDuration']);
   });
 
+  it('NESTED new path: not a row, disclosed, recorded through the multiselect', async () => {
+    await run([nestedValue, ordinary]);
+    expect(offered?.map((o) => o.value)).toEqual([recordedKey(ordinary)]);
+    expect(header).toContain('+1 new schema property value(s) recorded automatically');
+    expect(await recordedPaths()).toEqual(['Role.Policies[p1].NewSub']);
+  });
+
+  it('an IGNORED new-schema value is not recorded (multiselect and picker paths)', async () => {
+    await run([ignored, ordinary]);
+    expect(offered?.map((o) => o.value)).toEqual([recordedKey(ordinary)]);
+    expect(header).not.toContain('recorded automatically');
+    await run([ignored, ordinary], { preselectedKeys: new Set([recordedKey(ordinary)]) });
+    expect(await recordedPaths()).toEqual(['Other.MaxSessionDuration']);
+  });
+
+  it('per-finding picker: a value chosen for revert / ignore in the same run is not auto-recorded', async () => {
+    await run([newValue, nestedValue, ordinary], {
+      preselectedKeys: new Set([recordedKey(ordinary)]),
+      notAutoRecordKeys: new Set([recordedKey(newValue)]),
+    });
+    expect(await recordedPaths()).toEqual(['Other.MaxSessionDuration', 'Role.Policies[p1].NewSub']);
+    expect(autoNote(1)).toBeDefined();
+  });
+
+  it('non-interactive without --yes still refuses, even when only new-schema values exist', async () => {
+    const res = await run([newValue], { interactive: false });
+    expect(res).toEqual({ wrote: false, refused: true });
+    expect(notes.some((m) => m.includes('record needs a decision'))).toBe(true);
+  });
+
   it('per-finding picker (preselectedKeys): rides along with any chosen record', async () => {
     await run([newValue, ordinary], { preselectedKeys: new Set([recordedKey(ordinary)]) });
+    expect(autoNote(1)).toBeDefined();
     expect(await recordedPaths()).toEqual([
       'Other.MaxSessionDuration',
       'Role.MaxSigninSessionDuration',
@@ -157,14 +213,14 @@ describe('#2004 record auto-records new-schema values on every path', () => {
 
   it('--yes records it with everything else', async () => {
     await run([newValue, ordinary], { yes: true });
+    expect(autoNote(1)).toBeDefined();
     expect(await recordedPaths()).toEqual([
       'Other.MaxSessionDuration',
       'Role.MaxSigninSessionDuration',
     ]);
   });
 
-  it('an IGNORED new-schema value is not recorded', async () => {
-    const ignored: Finding = { ...newValue, tier: 'ignored', ignoredFrom: 'undeclared' };
+  it('an IGNORED new-schema value is not recorded under --yes either', async () => {
     await run([ignored, ordinary], { yes: true });
     expect(await recordedPaths()).toEqual(['Other.MaxSessionDuration']);
   });

@@ -1072,13 +1072,23 @@ not a user decision, so `record` ALWAYS records it: every path that writes the b
 goes through `recordStack`, which computes the flagged keys (`newSchemaPropertyKeys`) and
 adds them to the record verb's multiselect, check's menu record and check's per-finding
 picker (where the row is tagged "recorded with any record"). They are never offered as a
-declinable row; the multiselect header and the Yes/No prompt disclose their count.
-`record --yes` records everything anyway. `ignore` still keeps one out of the baseline.
-After a record both stamps advance to the union of the previous and the current schema
-UNCONDITIONALLY, with no per-resource or per-path exception. If a resource's model went
-unread at record (no physical id, deleted, not readable, schema unavailable), its new
-values were not captured and read as "appeared since record" drift on the next check:
-the accepted cost, in the safe direction. Map lookups use own keys only, so a logicalId
+declinable row; the multiselect header, the Yes/No prompt and a
+`+N new schema property value(s) recorded automatically` note (per-finding picker and
+`--yes`) disclose their count. A value the per-finding picker sends to revert or ignore in
+the same run is not auto-recorded (recording the pre-revert value would read as reverse
+drift). `ignore` keeps one out of the baseline. A non-interactive `record` without `--yes`
+still refuses even when only new-schema values are present: no baseline is written
+without consent. After a record both stamps advance to the union of the previous and the
+current schema UNCONDITIONALLY, with no per-resource or per-path exception.
+
+Accepted limits. (1) A real out-of-band change made between AWS's schema addition and the
+next `record` is recorded by it; before that record it is visible as new-schema inventory,
+which is the review point. (2) A resource whose model went unread at record (no physical
+id, deleted, not readable, schema unavailable): when OTHER resources of the type were read,
+the type's schema was fetched and the stamp advanced, so the unread resource's new values
+read as "appeared since record" drift on the next check (the safe direction). When EVERY
+resource of the type was unread, gather never fetches the type's schema, the stamp does not
+advance, and the values stay new-schema inventory until a record reads them. Map lookups use own keys only, so a logicalId
 like `constructor` is safe. The `added`-tier and `observedDefaults` mechanisms are out of
 scope (neither keys on a schema property). An old baseline or an unstamped type keeps the
 pre-#2004 behavior.

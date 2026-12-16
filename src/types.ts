@@ -40,7 +40,7 @@ export interface Finding {
   // the registry schema the baseline was recorded against (`BaselineFile.schemaProperties`)
   // and IS in the current one: AWS added the property to the type's schema after the
   // record and Cloud Control began returning it, so the value only became READABLE — it is
-  // not an out-of-band change. Inventory to review and record, never confirmed drift.
+  // not an out-of-band change. Inventory to review; the next record records it automatically.
   newSchemaProperty?: boolean;
   // declared tier only (R78): for a drift INSIDE an identity-keyed attribute bag
   // (ELB Load/TargetGroupAttributes) this is the Key of the changed attribute. The

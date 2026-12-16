@@ -544,6 +544,10 @@ export interface RecordStackParams {
   // records exactly these (keyed by recordedKey). Already-recorded unchanged values are
   // still auto-kept, so this never drops the rest of the baseline.
   preselectedKeys?: Set<string>;
+  // #2004: findings (keyed by recordedKey) the per-finding picker assigned another action in
+  // the same run (revert / ignore). A new-schema value among them is NOT auto-recorded —
+  // recording the pre-revert value would make the revert read as reverse drift next check.
+  notAutoRecordKeys?: Set<string>;
   // Mirror the report's R96 fold: by default the record multiselect itemizes only the
   // STANDOUT (non-nested) undeclared values and auto-records the nested live-only sub-keys
   // (the `undeclared-subkey` mass the report folds) as a summarized count, instead of
@@ -626,7 +630,15 @@ export async function recordStack(p: RecordStackParams): Promise<RecordResult> {
   // mismatch. `loadBaseline` already guards the stack/region axes; this covers the account
   // axis, matching the check/ignore/revert callers (throws → caller surfaces exit 2).
   if (existing) checkBaselineAccount(existing, desired.accountId, stackName);
-  const newSchemaKeys = newSchemaPropertyKeys(findings, existing, desired); // #2004: auto-recorded
+  // #2004: auto-recorded new-schema values, minus any the per-finding picker sent elsewhere
+  const newSchemaKeys = newSchemaPropertyKeys(findings, existing, desired);
+  for (const k of p.notAutoRecordKeys ?? []) newSchemaKeys.delete(k);
+  const autoRecordedNote = (n: number): void => {
+    if (n > 0)
+      console.error(
+        `note: ${stackName}: +${n} new schema property value(s) recorded automatically`
+      );
+  };
   if (!yes && existing)
     console.error(
       `note: ${stackLabel(stackName, region)}: will overwrite the existing baseline file on confirm (nothing written yet; it is git-tracked — review the diff afterwards). Pass --yes to silence.`
@@ -686,6 +698,7 @@ export async function recordStack(p: RecordStackParams): Promise<RecordResult> {
         `note: ${stackName}: --yes refreshed ${redeployedViaCfn.length} recorded content hash(es) whose declared source was redeployed via CloudFormation since record (not an out-of-band change): ` +
           redeployedViaCfn.map((e) => `${e.logicalId}.${e.path}`).join(', ')
       );
+    autoRecordedNote(recorded.filter((e) => newSchemaKeys.has(recordedKey(e))).length);
     if (dropCandidates.length > 0)
       console.error(
         `note: ${stackName}: --yes PRESERVED ${dropCandidates.length} recorded watch(es) whose value reverted-to-default / was removed since record (they still report as drift; re-run interactively to drop them)`
@@ -727,6 +740,11 @@ export async function recordStack(p: RecordStackParams): Promise<RecordResult> {
         picked = changed
           .map((e) => recordedKey(e))
           .filter((k) => preselectedKeys.has(k) || newSchemaKeys.has(k));
+        autoRecordedNote(
+          changed.filter(
+            (e) => newSchemaKeys.has(recordedKey(e)) && !preselectedKeys.has(recordedKey(e))
+          ).length
+        );
       } else {
         // Mirror the report's R96 fold: itemize only the STANDOUT (non-nested) values; the
         // folded nested sub-keys (the `undeclared-subkey` mass) are ALWAYS recorded and the

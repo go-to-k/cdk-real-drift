@@ -607,6 +607,8 @@ async function perFinding(p: ResolveParams, decidable: Finding[]): Promise<SubRe
       yes: p.yes,
       interactive: true,
       preselectedKeys,
+      // #2004: a new-schema value the user chose to revert / ignore here is not auto-recorded
+      notAutoRecordKeys: new Set([...groups.revert, ...groups.ignore].map((f) => recordedKey(f))),
     });
   }
   // revert (AWS, last): pass ONLY the chosen findings; autoSelectAll skips the op
