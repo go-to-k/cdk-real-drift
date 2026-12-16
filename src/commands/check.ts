@@ -23,6 +23,7 @@ import {
   warnBaselineSchemaV1,
   warnTemplateHashDrift,
 } from '../baseline/baseline-file.js';
+import type { Desired } from '../desired/template-adapter.js';
 import { annotateDeployedSourceHashes } from '../read/deployed-source-hash.js';
 import { type CommonArgs, isInteractive, parseCommonArgs } from '../cli-args.js';
 import { enterRoleScope, stackRoleScope } from '../read/assume-role.js';
@@ -436,6 +437,27 @@ export function safeStringifyJson(value: unknown): string {
   }
 }
 
+/**
+ * The applyBaseline options check reconciles with. physicalId/constructPath maps restore
+ * them onto a synthesized "removed since record" finding; #675's current logical-id set
+ * folds entries of resources removed from the template; #2004's current schema keeps a
+ * property AWS added to the registry schema after the record inventory. Baseline nudges go
+ * to STDERR unconditionally — under --json stdout stays pure JSON, but the warnings must not
+ * vanish (#871). Exported for the wiring test.
+ */
+export function checkApplyBaselineOpts(
+  desired: Pick<Desired, 'resources' | 'schemaPropertiesByType'>
+): ApplyBaselineOptions {
+  return {
+    declaredByLogical: declaredKeysByLogical(desired.resources),
+    constructPathByLogical: constructPathsByLogical(desired.resources),
+    physicalIdByLogical: physicalIdsByLogical(desired.resources),
+    allLogicalIds: desired.resources.map((r) => r.logicalId),
+    currentSchemaProperties: desired.schemaPropertiesByType,
+    warn: (s: string) => console.error(s),
+  };
+}
+
 export async function runCheck(args: string[]): Promise<number> {
   const a = parseCommonArgs(args, 'check');
   if (a.profile) process.env.AWS_PROFILE = a.profile; // honored by SDK clients + synth subprocess
@@ -824,22 +846,7 @@ export async function runCheck(args: string[]): Promise<number> {
       const reconciled = applyIgnores(
         reconcileBaseline(findings, baseline, {
           declaredOnly: a.declaredOnly,
-          applyOpts: {
-            declaredByLogical: declaredKeysByLogical(desired.resources),
-            constructPathByLogical: constructPathsByLogical(desired.resources),
-            physicalIdByLogical: physicalIdsByLogical(desired.resources),
-            // #675: current template's logical-id set so recorded entries for a resource
-            // removed from the template fold into a nudge (not phantom "removed" drift).
-            allLogicalIds: desired.resources.map((r) => r.logicalId),
-            // #2004: the schema fetched this run, so a live-only property AWS added to the
-            // registry schema after the record reads as inventory, not confirmed drift.
-            currentSchemaProperties: desired.schemaPropertiesByType,
-            // Baseline nudges (removed-entry / stale-baseline) go to STDERR unconditionally
-            // — under --json stdout stays pure JSON, but these warnings must NOT vanish
-            // entirely (they did under the old `if (!a.json)`). README: all note/warning
-            // lines go to stderr; ignore.ts passes console.error unconditionally too. (#871)
-            warn: (s: string) => console.error(s),
-          },
+          applyOpts: checkApplyBaselineOpts(desired),
         }),
         { stackName, accountId: desired.accountId, region },
         config

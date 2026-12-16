@@ -6,6 +6,7 @@ import { CloudControlClient } from '@aws-sdk/client-cloudcontrol';
 import { CloudFormationClient, DescribeStacksCommand } from '@aws-sdk/client-cloudformation';
 import { confirm, isCancel } from '@clack/prompts';
 import {
+  type ApplyBaselineOptions,
   recordedKey,
   applyBaseline,
   type BaselineFile,
@@ -535,6 +536,27 @@ export interface RecordResult {
  * written regardless. (Same flow whether reached via `cdkrd record` or check's
  * interactive prompt — neither re-gathers.)
  */
+/**
+ * The applyBaseline options revert reconciles with (both the plan and the convergence
+ * re-check). physicalId + constructPath maps let a synthesized "baseline value removed since
+ * record" finding be restored (else buildRevertPlan rejects it "no physical id") and matched
+ * by a constructPath-form ignore rule; #675's logical-id set folds entries of resources
+ * removed from the template (#674 reuses the LIVE physical ids to void entries of a REPLACED
+ * resource); #2004's current schema keeps a property AWS added after the record inventory.
+ * Exported for the wiring test.
+ */
+export function revertBaselineOpts(
+  desired: Pick<Desired, 'resources' | 'schemaPropertiesByType'>
+): ApplyBaselineOptions {
+  return {
+    declaredByLogical: declaredKeysByLogical(desired.resources),
+    physicalIdByLogical: physicalIdsByLogical(desired.resources),
+    constructPathByLogical: constructPathsByLogical(desired.resources),
+    allLogicalIds: desired.resources.map((r) => r.logicalId),
+    currentSchemaProperties: desired.schemaPropertiesByType,
+  };
+}
+
 export async function recordStack(p: RecordStackParams): Promise<RecordResult> {
   const { stackName, region, desired, yes, interactive, preselectedKeys, expandNested } = p;
   const existing = await loadBaseline(stackName, desired.accountId, region);
@@ -776,6 +798,7 @@ export async function recordStack(p: RecordStackParams): Promise<RecordResult> {
       // #2004: the per-type registry-schema property names fetched this run, stamped so a
       // later check can tell a property AWS added after this record from an OOB appearance.
       schemaProperties: desired.schemaPropertiesByType,
+      templateTypeByLogical: new Map(desired.resources.map((r) => [r.logicalId, r.resourceType])),
       // declared models so the recordable-generated content hashes (Lambda CodeSha256,
       // Glue ScriptSha256) are stamped with their declared-source fingerprint — a later
       // legit code deploy then voids the stale hash instead of false-surfacing it.
@@ -1326,25 +1349,7 @@ export async function revertStack(p: RevertStackParams): Promise<RevertOutcome> 
   // a gated prompt. A no-prompt run (--yes or non-TTY) has no multiselect to gate, so
   // it still requires the explicit flag.
   const includeRemovals = includeUnrecordedRemovals(removeUnrecorded, interactive, yes);
-  const declaredByLogical = declaredKeysByLogical(gathered.desired.resources);
-  // physicalId + constructPath maps so a synthesized "baseline value removed since
-  // record" finding carries them — physicalId lets `revert` actually restore the
-  // removed value (else buildRevertPlan rejects it "no physical id"); constructPath
-  // lets a constructPath-form ignore rule match it during applyIgnores.
-  const physicalIdByLogical = physicalIdsByLogical(gathered.desired.resources);
-  const constructPathByLogical = constructPathsByLogical(gathered.desired.resources);
-  // #675: the current template's logical-id set so applyBaseline can fold recorded
-  // entries whose resource was removed from the template. #674 reuses physicalIdByLogical
-  // (LIVE physical ids) to void entries recorded against a since-REPLACED resource.
-  const allLogicalIds = gathered.desired.resources.map((r) => r.logicalId);
-  const baselineOpts = {
-    declaredByLogical,
-    physicalIdByLogical,
-    constructPathByLogical,
-    allLogicalIds,
-    // #2004: the current schema, so a property AWS added after the record stays inventory.
-    currentSchemaProperties: gathered.desired.schemaPropertiesByType,
-  };
+  const baselineOpts = revertBaselineOpts(gathered.desired);
   const reconciled = applyIgnores(
     applyBaseline(gathered.findings, baseline, { ...baselineOpts, warn: console.error }),
     { stackName, accountId: gathered.desired.accountId, region },

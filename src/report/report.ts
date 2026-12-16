@@ -445,7 +445,7 @@ export function unrecordedPreamble(shown: readonly Finding[], hasBaseline: boole
     return "No baseline yet — these live-only values can't be confirmed as drift. Record them right from this `cdkrd check` prompt, or run `cdkrd record`.";
   const newSchema = shown.filter((f) => f.newSchemaProperty === true).length;
   const schemaSentence =
-    'AWS added these properties to the resource schema after your last record, so their values only became readable — not an out-of-band change. Review them and record to start watching them.';
+    'AWS added these properties to the resource schema after your last record, so their values only became readable since then and cdkrd cannot tell whether they changed. Review them and record to start watching them.';
   if (newSchema === shown.length) return `Not in your baseline — ${schemaSentence}`;
   const snapshot =
     "Not in your baseline — these live-only values are on resources record couldn't fully snapshot (see readGap/skipped in info:), so cdkrd can't confirm them as drift. Record to accept them.";

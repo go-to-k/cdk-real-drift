@@ -186,7 +186,7 @@ async function chooseScope(
 // constructPath are what a synthesized "baseline value removed since record" finding
 // needs (physicalId so a later in-menu revert can act on it, constructPath so an
 // ignore rule matches); shared so every re-reconciliation here matches stack-actions.
-const baselineOpts = (p: ResolveParams): ApplyBaselineOptions => ({
+export const baselineOpts = (p: Pick<ResolveParams, 'desired'>): ApplyBaselineOptions => ({
   declaredByLogical: declaredKeysByLogical(p.desired.resources),
   constructPathByLogical: constructPathsByLogical(p.desired.resources),
   physicalIdByLogical: physicalIdsByLogical(p.desired.resources),
@@ -312,7 +312,10 @@ export function resolveMenuMessage(
   region: string,
   code: number,
   establishOnly = false,
-  prefix = ''
+  prefix = '',
+  // #2004: a baseline exists and the only potential drift is properties AWS added to the
+  // registry schema after the record — "no baseline yet" would contradict the report.
+  newSchemaOnly = false
 ): string {
   // Name the region the same way the report header does (#947): after #899 exact-name
   // selection iterates every same-named region instance, so a bare stackName here is
@@ -320,9 +323,22 @@ export function resolveMenuMessage(
   const label = stackLabel(stackName, region);
   if (establishOnly)
     return `${prefix}${label}: no .cdkrd baseline yet — record the current state as your baseline?`;
-  return code === 1
-    ? `${prefix}${label}: drift found — what do you want to do?`
+  if (code === 1) return `${prefix}${label}: drift found — what do you want to do?`;
+  return newSchemaOnly
+    ? `${prefix}${label}: potential drift found (properties AWS added to the resource schema after your last record) — what do you want to do?`
     : `${prefix}${label}: potential drift found (live-only, no baseline yet) — what do you want to do?`;
+}
+
+/** #2004: true when a baseline exists and every unrecorded finding is a property AWS added
+ *  to the registry schema after the record (the menu then must not say "no baseline yet").
+ *  Pure + exported. */
+export function isNewSchemaOnly(baseline: unknown, findings: readonly Finding[]): boolean {
+  const unrecorded = findings.filter((f) => f.unrecorded === true);
+  return (
+    baseline !== undefined &&
+    unrecorded.length > 0 &&
+    unrecorded.every((f) => f.newSchemaProperty === true)
+  );
 }
 
 export async function resolveInteractively(p: ResolveParams): Promise<number> {
@@ -373,7 +389,8 @@ export async function resolveInteractively(p: ResolveParams): Promise<number> {
         p.region,
         code,
         establishOnly,
-        p.positionPrefix ?? ''
+        p.positionPrefix ?? '',
+        isNewSchemaOnly(baseline, reconciled)
       ),
       options,
       initialValue: 'nothing',

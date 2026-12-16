@@ -961,7 +961,8 @@ replace it — lives in [why-a-baseline-file.md](why-a-baseline-file.md).
     { "<logicalId>::<path>": "<declared-source hash>", ... },
   "observedDefaults": [ { "logicalId", "resourceType", "path" }, ... ],
   "enumeratedParents": [ { "logicalId", "resourceType" }, ... ],
-  "schemaProperties": { "<resourceType>": [ "<top-level schema property>", ... ] } }
+  "schemaProperties": { "<resourceType>": [ "<top-level schema property>", ... ] },
+  "schemaPropertiesPending": { "<logicalId>": [ "<stamped name not yet captured>" ] } }
 ```
 
 `observedDefaults` (additive, optional — #1637) records the CURATED top-level paths
@@ -1028,18 +1029,25 @@ registry schema over time, region by region, and Cloud Control then returns them
 with their server-side value — a value that was always in effect and only became
 READABLE. On a complete resource that would read as "appeared since record" on every
 baseline at once. So `record` stamps `schemaProperties`: per resource type, the
-top-level property names of the registry schema it fetched that run (additive,
-optional; never the EMPTY DescribeType-failure fallback; a type not fetched keeps its
-previous stamp). `applyBaseline` takes the schema fetched THIS run as
+top-level property names of the registry schema it fetched that run, unioned with the
+previous stamp (a name never leaves while the type stays in the template, so a
+property that briefly drops out of a schema is not "new" when it returns). It is
+additive and optional; never the EMPTY DescribeType-failure fallback nor a missing
+`Schema` body; a type not fetched keeps its previous stamp; types that left the
+template are pruned. `applyBaseline` takes the schema fetched THIS run as
 `currentSchemaProperties`; an entry-less value on a complete resource whose top-level
 property is absent from the stamp but present in the current schema is tagged
 `unrecorded` + `newSchemaProperty` with the note `new schema property since record`
 — inventory, not `--fail` drift. A key in NEITHER schema (a cdkrd-synthesized or
 SDK-override reader key) keeps the confirmed drift, so override types need no
-special case. The next `record` writes the entry and advances the stamp; a NEWLY
-exposed name stays out of the advanced stamp while any resource of the type left its
-value uncaptured (declined, ignored, or the resource unread), so declining it cannot
-flip it to drift. Nested additions under an existing property are out of scope (the
+special case. The stamp always advances; the exception is per RESOURCE
+(`schemaPropertiesPending`, logicalId -> names): when the stamp gains a name, a
+complete resource whose value there went uncaptured — declined, ignored, the whole
+resource unread (skipped / deleted / whole-resource readGap / model read failed), or a
+readGap on that property — keeps the name pending and its value stays inventory, while
+a correctly-read sibling of the same type is watched as usual. A property-level
+readGap on another property does not count. A later record that captures the value
+(or reads the resource with the property unset) clears it. Nested additions under an existing property are out of scope (the
 stamp is top-level only), as are the `added`-tier and `observedDefaults` mechanisms
 (neither keys on a schema property). An old baseline or an unstamped type keeps the
 pre-#2004 behavior.

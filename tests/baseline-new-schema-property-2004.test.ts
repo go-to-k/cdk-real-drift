@@ -17,6 +17,7 @@ import {
   buildSchemaProperties,
   loadBaseline,
   NEW_SCHEMA_PROPERTY_NOTE,
+  type RecordedEntry,
   writeBaseline,
   writeBaselineFile,
 } from '../src/baseline/baseline-file.js';
@@ -69,8 +70,9 @@ describe('#2004 parseSchema: top-level property names', () => {
     expect(info.propertyNames).toEqual(['Arn', 'MaxSigninSessionDuration', 'RoleName']);
   });
 
-  it('a schema with no `properties` block yields an empty list (stamped, not skipped)', () => {
-    expect(parseSchema('{}').propertyNames).toEqual([]);
+  it('a missing / empty Schema body (parsed as `{}`) is NOT a fetch: no names, never stamped', () => {
+    expect(parseSchema('{}').propertyNames).toBeUndefined();
+    expect(parseSchema(JSON.stringify({ properties: {} })).propertyNames).toEqual([]);
   });
 });
 
@@ -223,93 +225,187 @@ describe('#2004 applyBaseline: a property AWS added to the schema after record',
 
 describe('#2004 buildSchemaProperties (record)', () => {
   const prev = baseline();
-
-  it('stamps the full current list when there is no previous stamp for the type', () => {
-    expect(
-      buildSchemaProperties(
-        CURRENT,
-        [undeclared()],
-        [],
-        baseline({ schemaProperties: undefined }),
-        ['Role']
-      )
-    ).toEqual({ schemaProperties: { [ROLE]: NEW_ROLE_SCHEMA } });
+  const NEW = 'MaxSigninSessionDuration';
+  const TYPES = new Map([
+    ['Role', ROLE],
+    ['Role2', ROLE],
+  ]);
+  const build = (
+    findings: Finding[],
+    complete: string[] = ['Role', 'Role2'],
+    recorded: RecordedEntry[] = [],
+    previous: BaselineFile = prev,
+    current: Record<string, string[]> = CURRENT
+  ) =>
+    buildSchemaProperties(current, findings, recorded, previous, {
+      typeByLogical: TYPES,
+      complete,
+    });
+  const entry = (logicalId: string, path = NEW): RecordedEntry => ({
+    logicalId,
+    resourceType: ROLE,
+    path,
+    value: 3600,
   });
 
-  it('advances the stamp when the new property was recorded this run', () => {
-    const recorded = [
-      { logicalId: 'Role', resourceType: ROLE, path: 'MaxSigninSessionDuration', value: 3600 },
-    ];
-    expect(buildSchemaProperties(CURRENT, [undeclared()], recorded, prev, ['Role'])).toEqual({
+  it('stamps the full current list, no pending, when there is no previous stamp for the type', () => {
+    expect(build([undeclared()], ['Role'], [], baseline({ schemaProperties: undefined }))).toEqual({
       schemaProperties: { [ROLE]: NEW_ROLE_SCHEMA },
     });
   });
 
-  it('advances the stamp when no resource has a value there (absent live = unset)', () => {
-    expect(buildSchemaProperties(CURRENT, [], [], prev, ['Role'])).toEqual({
+  it('advances the stamp with nothing pending when the new value was recorded / is unset', () => {
+    expect(build([undeclared()], ['Role'], [entry('Role')])).toEqual({
       schemaProperties: { [ROLE]: NEW_ROLE_SCHEMA },
     });
+    expect(build([])).toEqual({ schemaProperties: { [ROLE]: NEW_ROLE_SCHEMA } });
   });
 
-  it('keeps a DECLINED new property out of the stamp (it must not turn into drift)', () => {
-    const out = buildSchemaProperties(CURRENT, [undeclared()], [], prev, ['Role']);
-    expect(out.schemaProperties?.[ROLE]).toEqual(OLD_ROLE_SCHEMA);
-  });
-
-  it('keeps an IGNORED-and-unrecorded new property out of the stamp', () => {
+  it('a DECLINED / IGNORED new value is pending on THAT resource only', () => {
+    expect(build([undeclared()])).toEqual({
+      schemaProperties: { [ROLE]: NEW_ROLE_SCHEMA },
+      schemaPropertiesPending: { Role: [NEW] },
+    });
     const ignored: Finding = { ...undeclared(), tier: 'ignored', ignoredFrom: 'undeclared' };
-    const out = buildSchemaProperties(CURRENT, [ignored], [], prev, ['Role']);
-    expect(out.schemaProperties?.[ROLE]).toEqual(OLD_ROLE_SCHEMA);
+    expect(build([ignored]).schemaPropertiesPending).toEqual({ Role: [NEW] });
   });
 
-  it('keeps new names out while a resource of the type was unobserved (skipped / genuine readGap)', () => {
-    const skipped: Finding = { tier: 'skipped', logicalId: 'Role2', resourceType: ROLE, path: '' };
-    expect(
-      buildSchemaProperties(CURRENT, [skipped], [], prev, ['Role', 'Role2']).schemaProperties?.[
-        ROLE
-      ]
-    ).toEqual(OLD_ROLE_SCHEMA);
-    const gap: Finding = { tier: 'readGap', logicalId: 'Role2', resourceType: ROLE, path: 'P' };
-    expect(
-      buildSchemaProperties(CURRENT, [gap], [], prev, ['Role', 'Role2']).schemaProperties?.[ROLE]
-    ).toEqual(OLD_ROLE_SCHEMA);
-    // a write-only readGap is not an unread model (#1582) — the stamp advances
-    const wo: Finding = { ...gap, writeOnly: true };
-    expect(
-      buildSchemaProperties(CURRENT, [wo], [], prev, ['Role', 'Role2']).schemaProperties?.[ROLE]
-    ).toEqual(NEW_ROLE_SCHEMA);
+  it('same type, two resources: one records the new property, the other declines it', () => {
+    const findings = [undeclared(), undeclared({ logicalId: 'Role2' })];
+    expect(build(findings, ['Role', 'Role2'], [entry('Role')]).schemaPropertiesPending).toEqual({
+      Role2: [NEW],
+    });
   });
 
-  it('a stamped name is never removed because its value went unrecorded', () => {
+  it('a value on a NOT-complete resource is never pending', () => {
+    expect(build([undeclared({ logicalId: 'Role2' })], ['Role']).schemaPropertiesPending).toBe(
+      undefined
+    );
+  });
+
+  it.each<[string, Partial<Finding>]>([
+    ['skipped', { tier: 'skipped', path: '' }],
+    ['deleted', { tier: 'deleted', path: '' }],
+    ['whole-resource readGap', { tier: 'readGap', path: '' }],
+    ['model read failed', { tier: 'undeclared', path: 'Other', modelReadFailed: true }],
+    ['readGap ON the new property', { tier: 'readGap', path: `${NEW}.Inner` }],
+  ])('a complete resource unread as %s keeps the new name pending', (_label, shape) => {
+    const f = { logicalId: 'Role2', resourceType: ROLE, ...shape } as Finding;
+    const recorded = shape.tier === 'undeclared' ? [entry('Role2', 'Other')] : [];
+    const out = build([f], ['Role', 'Role2'], recorded);
+    expect(out.schemaProperties?.[ROLE]).toEqual(NEW_ROLE_SCHEMA);
+    expect(out.schemaPropertiesPending).toEqual({ Role2: [NEW] });
+    // not in the complete set written this run -> nothing pending
+    expect(build([f], ['Role'], recorded).schemaPropertiesPending).toBeUndefined();
+  });
+
+  it('a recurring property-level readGap on ANOTHER property does not keep anything pending', () => {
+    const masked: Finding = {
+      tier: 'readGap',
+      logicalId: 'Role2',
+      resourceType: ROLE,
+      path: 'Description',
+      note: 'declared but not returned by live read',
+    };
+    expect(build([masked])).toEqual({ schemaProperties: { [ROLE]: NEW_ROLE_SCHEMA } });
+  });
+
+  it('write-only / compare-only readGaps on the new property are not unread values', () => {
+    const gap: Finding = { tier: 'readGap', logicalId: 'Role2', resourceType: ROLE, path: NEW };
+    expect(build([{ ...gap, writeOnly: true }]).schemaPropertiesPending).toBeUndefined();
+    expect(build([{ ...gap, compareOnly: true }]).schemaPropertiesPending).toBeUndefined();
+  });
+
+  it.each([`${NEW}[Key=x]`, `${NEW}[0]`, `${NEW}.A[id].B`])(
+    'a bracketed / nested path %s maps to its top-level property',
+    (path) => {
+      expect(build([undeclared({ path })]).schemaPropertiesPending).toEqual({ Role: [NEW] });
+    }
+  );
+
+  it('a stamped name is never pending because its value went unrecorded', () => {
     const f = undeclared({ path: 'MaxSessionDuration', actual: 7200 });
-    expect(
-      buildSchemaProperties(CURRENT, [f], [], prev, ['Role']).schemaProperties?.[ROLE]
-    ).toEqual(NEW_ROLE_SCHEMA);
+    expect(build([f]).schemaPropertiesPending).toBeUndefined();
   });
 
-  it('carries the previous stamp for a type not fetched this run, and prunes departed types', () => {
+  it('a previously pending name clears once captured, stays while still uncaptured', () => {
+    const p = baseline({
+      schemaProperties: { [ROLE]: NEW_ROLE_SCHEMA },
+      schemaPropertiesPending: { Role: [NEW] },
+    });
+    expect(build([undeclared()], ['Role'], [], p).schemaPropertiesPending).toEqual({ Role: [NEW] });
+    expect(build([undeclared()], ['Role'], [entry('Role')], p).schemaPropertiesPending).toBe(
+      undefined
+    );
+    expect(build([], ['Role'], [], p).schemaPropertiesPending).toBeUndefined(); // read, unset
+  });
+
+  it('schema shrink -> restore: a stamped name never leaves the stamp (C2)', () => {
+    const p = baseline({ schemaProperties: { [ROLE]: NEW_ROLE_SCHEMA } });
+    const shrunk = build([], ['Role'], [], p, { [ROLE]: OLD_ROLE_SCHEMA });
+    expect(shrunk.schemaProperties?.[ROLE]).toEqual(NEW_ROLE_SCHEMA);
+    const restored = buildSchemaProperties(CURRENT, [], [], baseline(shrunk), {
+      typeByLogical: TYPES,
+      complete: ['Role'],
+    });
+    expect(restored).toEqual({ schemaProperties: { [ROLE]: NEW_ROLE_SCHEMA } });
+    // ...so a later change to that known property is still confirmed drift
+    const out = applyBaseline([undeclared()], baseline(restored), {
+      currentSchemaProperties: CURRENT,
+    });
+    expect(out[0]!.note).toBe('appeared since record');
+  });
+
+  it('a type not fetched this run keeps its stamp and pending; departed types are pruned', () => {
     const p = baseline({
       schemaProperties: {
         [ROLE]: OLD_ROLE_SCHEMA,
         'AWS::SQS::Queue': ['QueueName'],
         'AWS::Gone::T': ['X'],
       },
+      schemaPropertiesPending: { Q: ['QueueName'], GoneRes: ['X'] },
     });
-    const skippedQueue: Finding = {
-      tier: 'skipped',
-      logicalId: 'Q',
-      resourceType: 'AWS::SQS::Queue',
-      path: '',
-      note: 'schema unavailable (DescribeType failed) — coverage incomplete',
-    };
-    expect(buildSchemaProperties(CURRENT, [skippedQueue], [], p, ['Role', 'Q'])).toEqual({
+    // the Queue's DescribeType failed and it produced NO finding: still kept (template type)
+    expect(
+      buildSchemaProperties(CURRENT, [], [], p, {
+        typeByLogical: new Map([
+          ['Role', ROLE],
+          ['Q', 'AWS::SQS::Queue'],
+        ]),
+        complete: ['Role', 'Q'],
+      })
+    ).toEqual({
       schemaProperties: { [ROLE]: NEW_ROLE_SCHEMA, 'AWS::SQS::Queue': ['QueueName'] },
+      schemaPropertiesPending: { Q: ['QueueName'] },
     });
+    // without the template map nothing is pruned
+    expect(
+      Object.keys(buildSchemaProperties(CURRENT, [], [], p).schemaProperties ?? {}).sort()
+    ).toEqual([ROLE, 'AWS::Gone::T', 'AWS::SQS::Queue'].sort());
   });
 
   it('with nothing known writes no field (old-shaped files stay byte-identical)', () => {
-    expect(buildSchemaProperties(undefined, [], [], undefined, [])).toEqual({});
-    expect(buildSchemaProperties({}, [], [], undefined, [])).toEqual({});
+    expect(buildSchemaProperties(undefined, [], [], undefined)).toEqual({});
+    expect(buildSchemaProperties({}, [], [], undefined, { typeByLogical: new Map() })).toEqual({});
+  });
+});
+
+describe('#2004 applyBaseline: per-resource pending exception', () => {
+  const b = baseline({
+    completeResources: ['Role', 'Role2'],
+    schemaProperties: { [ROLE]: NEW_ROLE_SCHEMA },
+    schemaPropertiesPending: { Role2: ['MaxSigninSessionDuration'] },
+  });
+  it('a pending name is inventory on that resource and drift on its sibling', () => {
+    const [sibling, pending] = applyBaseline(
+      [undeclared(), undeclared({ logicalId: 'Role2' })],
+      b,
+      { currentSchemaProperties: CURRENT }
+    );
+    expect(sibling!.note).toBe('appeared since record');
+    expect(sibling!.unrecorded).toBeUndefined();
+    expect(pending!.newSchemaProperty).toBe(true);
+    expect(pending!.unrecorded).toBe(true);
   });
 });
 
@@ -358,6 +454,19 @@ describe('#2004 baseline file round trip + validation', () => {
     await expect(loadBaseline('s', '111122223333', 'r')).rejects.toThrow(msg);
   });
 
+  it.each([
+    [['x'], /`schemaPropertiesPending` must be an object mapping logicalId/],
+    [{ Role: 'X' }, /`schemaPropertiesPending`: "Role" must map to an array of strings/],
+  ])('rejects a malformed pending map %j', async (value, msg) => {
+    await writeBaselineFile(baseline());
+    const p = baselinePath('s', '111122223333', 'r');
+    const raw = JSON.parse(await readFile(p, 'utf8'));
+    raw.schemaPropertiesPending = value;
+    const { writeFile } = await import('node:fs/promises');
+    await writeFile(p, JSON.stringify(raw), 'utf8');
+    await expect(loadBaseline('s', '111122223333', 'r')).rejects.toThrow(msg);
+  });
+
   it('lifecycle: new-schema inventory -> record pins entry + stamp -> a later change is drift', async () => {
     const prior = baseline();
     // check: the new property is inventory
@@ -394,6 +503,65 @@ describe('#2004 baseline file round trip + validation', () => {
     const out = applyBaseline([undeclared()], next, { currentSchemaProperties: CURRENT });
     expect(out[0]!.newSchemaProperty).toBe(true);
     expect(out[0]!.unrecorded).toBe(true);
+  });
+
+  const TWO = new Map([
+    ['A', ROLE],
+    ['B', ROLE],
+  ]);
+  const twoPrior = (): BaselineFile => baseline({ completeResources: ['A', 'B'] });
+
+  it('C1 regression: A observed at its default, B skipped -> a later change on A is drift', async () => {
+    // record: A reads the new property at its AWS default (atDefault, folded, nothing to
+    // record); B could not be read this run.
+    const findings: Finding[] = [
+      { ...undeclared({ logicalId: 'A' }), tier: 'atDefault' },
+      { tier: 'skipped', logicalId: 'B', resourceType: ROLE, path: '' },
+    ];
+    await writeBaseline('s', 'r', '111122223333', findings, '{}', [], {
+      allLogicalIds: ['A', 'B'],
+      previous: twoPrior(),
+      schemaProperties: CURRENT,
+      templateTypeByLogical: TWO,
+    });
+    const next = await loadBaseline('s', '111122223333', 'r');
+    expect(next?.schemaProperties?.[ROLE]).toEqual(NEW_ROLE_SCHEMA);
+    expect(next?.schemaPropertiesPending).toEqual({ B: ['MaxSigninSessionDuration'] });
+    // later: A changed away from the default out of band -> confirmed drift (fails --fail)
+    const [a] = applyBaseline([undeclared({ logicalId: 'A', actual: 7200 })], next, {
+      currentSchemaProperties: CURRENT,
+    });
+    expect(a!.unrecorded).toBeUndefined();
+    expect(a!.note).toBe('appeared since record');
+    expect(buildStackJson([a!], 's').code).toBe(1);
+    // ...while B, never read when the stamp advanced, is still new-schema inventory
+    const [bf] = applyBaseline([undeclared({ logicalId: 'B' })], next, {
+      currentSchemaProperties: CURRENT,
+    });
+    expect(bf!.newSchemaProperty).toBe(true);
+  });
+
+  it('two resources of one type: re-record A only, then a change on A is drift, B stays inventory', async () => {
+    const findings = [undeclared({ logicalId: 'A' }), undeclared({ logicalId: 'B' })];
+    const recorded = [
+      { logicalId: 'A', resourceType: ROLE, path: 'MaxSigninSessionDuration', value: 3600 },
+    ];
+    await writeBaseline('s', 'r', '111122223333', findings, '{}', recorded, {
+      allLogicalIds: ['A', 'B'],
+      previous: twoPrior(),
+      schemaProperties: CURRENT,
+      templateTypeByLogical: TWO,
+    });
+    const next = await loadBaseline('s', '111122223333', 'r');
+    expect(next?.completeResources).toEqual(['A', 'B']);
+    const out = applyBaseline(
+      [undeclared({ logicalId: 'A', actual: 7200 }), undeclared({ logicalId: 'B' })],
+      next,
+      { currentSchemaProperties: CURRENT }
+    );
+    expect(out[0]!.desired).toBe(3600);
+    expect(out[0]!.unrecorded).toBeUndefined();
+    expect(out[1]!.newSchemaProperty).toBe(true);
   });
 });
 

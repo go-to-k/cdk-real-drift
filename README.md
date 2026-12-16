@@ -883,6 +883,8 @@ Optional per-finding fields, present only when they apply:
   changes the tier.
 - `unrecorded` (`true`) — a live-only value (`undeclared` or `added`) with no baseline
   entry yet: **potential drift**, not confirmed drift. Excluded from `drifted`.
+- `newSchemaProperty` (`true`) — set with `unrecorded` when AWS added the top-level
+  property to the type's registry schema after the record; excluded from `drifted`.
 - `attributeKey` — for a `declared` drift inside an identity-keyed attribute bag (ELB
   `LoadBalancerAttributes` / `TargetGroupAttributes`), the `Key` of the changed
   attribute (`path` stays at the bag property; `desired`/`actual` are the scalar value).
