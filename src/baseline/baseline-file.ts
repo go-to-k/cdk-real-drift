@@ -1048,6 +1048,7 @@ export function buildSchemaProperties(
   const whole = new Set<string>();
   const gaps = new Map<string, Set<string>>();
   const uncaptured = new Map<string, Set<string>>();
+  const freeFormMissed = new Set<string>(); // `${logicalId}\0${path}` of uncaptured freeFormKey values
   const add = (m: Map<string, Set<string>>, logicalId: string, v: string): void => {
     const set = m.get(logicalId) ?? new Set<string>();
     set.add(v);
@@ -1065,7 +1066,10 @@ export function buildSchemaProperties(
       whole.add(f.logicalId);
     const undeclaredSide =
       f.tier === 'undeclared' || (f.tier === 'ignored' && f.ignoredFrom === 'undeclared');
-    if (undeclaredSide && !recordedKeys.has(recordedKey(f))) add(uncaptured, f.logicalId, f.path);
+    if (undeclaredSide && !recordedKeys.has(recordedKey(f))) {
+      add(uncaptured, f.logicalId, f.path);
+      if (f.freeFormKey === true) freeFormMissed.add(`${f.logicalId}\0${f.path}`);
+    }
   }
   // Per TYPE, built once: the current names, the previous stamp, the names it gains, and
   // the nested paths it gains (boundary markers excluded) plus the nested paths that LEFT the
@@ -1075,6 +1079,9 @@ export function buildSchemaProperties(
     gainedNames: Set<string>;
     gainedPaths: Set<string>;
     leftPaths: Set<string>;
+    // false when this run has no nested paths for the type (above MAX_STAMPED_NESTED_PATHS):
+    // nested knowledge is unknown, so pending entries are kept as for an unfetched schema
+    pathsKnown: boolean;
   };
   const views = new Map<string, TypeView | undefined>();
   const viewFor = (type: string): TypeView | undefined => {
@@ -1093,16 +1100,30 @@ export function buildSchemaProperties(
       if (curPaths && prevPathStamp) {
         const curSet = new Set(curPaths);
         const knownPaths = new Set(prevPathStamp);
+        // Nothing at or below a boundary (a free-form map / unexpanded recursion) in EITHER
+        // schema is ever gained, so no pending entry is created there (detection stops there).
+        const boundaries = new Set<string>();
+        for (const p of [...curPaths, ...prevPathStamp])
+          if (isBoundary(p)) boundaries.add(p.slice(0, -(SCHEMA_PATH_BOUNDARY.length + 1)));
+        const belowBoundary = (p: string): boolean =>
+          schemaPathPrefixes(p).some((q) => q !== p && boundaries.has(q));
         for (const p of curPaths)
-          if (!knownPaths.has(p) && !isBoundary(p) && known.has(topLevelProperty(p)))
+          if (
+            !knownPaths.has(p) &&
+            !isBoundary(p) &&
+            known.has(topLevelProperty(p)) &&
+            !belowBoundary(p)
+          )
             gainedPaths.add(p);
-        for (const p of prevPathStamp) if (!curSet.has(p) && !isBoundary(p)) leftPaths.add(p);
+        for (const p of prevPathStamp)
+          if (!curSet.has(p) && !isBoundary(p) && !belowBoundary(p)) leftPaths.add(p);
       }
       view = {
         inCurrent: new Set(cur),
         gainedNames: new Set(cur.filter((name) => !known.has(name))),
         gainedPaths,
         leftPaths,
+        pathsKnown: curPaths !== undefined || prevPathStamp === undefined,
       };
     }
     views.set(type, view);
@@ -1139,6 +1160,7 @@ export function buildSchemaProperties(
       if (unreadModel) for (const p of view.gainedPaths) keep.add(p);
       else
         for (const m of missed) {
+          if (freeFormMissed.has(`${logicalId}\0${m}`)) continue; // user map key, never gained
           const sm = toSchemaPath(m);
           if (schemaPathPrefixes(sm).some((p) => view.gainedPaths.has(p))) {
             keep.add(m);
@@ -1160,7 +1182,7 @@ export function buildSchemaProperties(
       const leftSchema =
         !view.inCurrent.has(topLevelProperty(e)) ||
         schemaPathPrefixes(toSchemaPath(e)).some((p) => view.leftPaths.has(p));
-      if (leftSchema || unreadModel) {
+      if (leftSchema || unreadModel || !view.pathsKnown) {
         keep.add(e);
         continue;
       }

@@ -437,9 +437,9 @@ function collectDefaultPaths(
 //
 // Where the schema's knowledge of a path ENDS, a BOUNDARY marker `<path>.**` is listed
 // (SCHEMA_PATH_BOUNDARY), and no value under it is ever "new":
-//  - a free-form map (`patternProperties`, or an object-valued `additionalProperties`) in ANY
-//    branch at that path: its keys are user data, even where another `oneOf` branch lists a
-//    fixed property of the same name;
+//  - an open object in ANY branch at that path — `patternProperties`, `additionalProperties`
+//    true or a schema, or a bare `type: object` with no `properties`: its keys are user data,
+//    even where another `oneOf` branch lists a fixed property of the same name;
 //  - a recursive `$ref` the cycle guard did not expand: its contents are listed once, above
 //    it, so a later schema that expands it one level further (inlines a copy) cannot make an
 //    existing value below it look new. A property AWS adds there is not detected (it stays
@@ -458,9 +458,16 @@ function collectNestedPropertyPaths(
     properties,
     (node, path) => {
       if (path.includes('.') && !path.endsWith('*')) out.add(path);
+      const hasProps = node.properties !== undefined && Object.keys(node.properties).length > 0;
+      const objectTyped = Array.isArray(node.type)
+        ? (node.type as unknown[]).includes('object')
+        : node.type === 'object';
       const openMap =
         (node.patternProperties !== undefined && Object.keys(node.patternProperties).length > 0) ||
-        (typeof node.additionalProperties === 'object' && node.additionalProperties !== null);
+        node.additionalProperties === true ||
+        (typeof node.additionalProperties === 'object' && node.additionalProperties !== null) ||
+        // a bare object (no `properties`, no variant branch carrying them) is open too
+        (objectTyped && !hasProps && variantBranches(node).length === 0);
       if (openMap) boundary(path);
     },
     (path) => {

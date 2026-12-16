@@ -1091,9 +1091,10 @@ also stamps `schemaPropertyPaths`: per type, the NESTED property paths of the sc
 (depth >= 2, dotted, `*` for an array item; `SchemaInfo.propertyPaths`, built by the
 same `$ref`-resolving, cycle-guarded schema walk as the default / free-form-map
 collectors in `schema-strip.ts`). Where the schema's knowledge of a path ends, the list
-carries a boundary marker `<path>.**`: at a free-form map (`patternProperties`, or an
-object-valued `additionalProperties`) in ANY `oneOf` / `anyOf` / `allOf` branch at that
-path, and at a recursive `$ref` the cycle guard did not expand. A schema above
+carries a boundary marker `<path>.**`: at an open object (`patternProperties`,
+`additionalProperties` true or a schema, or a bare `type: object` with no `properties`)
+in ANY `oneOf` / `anyOf` / `allOf` branch at that path, and at a recursive `$ref` the
+cycle guard did not expand. A schema above
 `MAX_STAMPED_NESTED_PATHS` (2,000; only QuickSight Analysis / Dashboard measured above
 it, at ~27,000) is not nested-stamped. The stamp follows the same union / carry-over /
 prune / omit-when-empty rules as `schemaProperties`. On check, a finding path maps to a
@@ -1114,7 +1115,12 @@ gained path narrowed to that element (`Rules[Key=x].New`). Only when the resourc
 model went unread is the gained schema path itself pending, and its `*` step matches any
 element until a record narrows it to the uncaptured elements, so a value added out of band
 on another element later is drift. A pending entry is kept while the nested schema path it
-sits under is absent from the current schema (the nested twin of R1). Every membership
+sits under is absent from the current schema (the nested twin of R1), and every pending
+entry is kept as is while the type has no current nested paths (above the cap), exactly
+as for an unfetched schema. Nothing at or below a boundary marker in either list is ever a
+gained nested path, so no nested pending entry is created there (nor for a `freeFormKey`
+value); a declined key of a NEW top-level map property still pends through the top-level
+rule, because the whole property is new. Every membership
 test reads Sets built once per type and per resource (recorded entries are indexed too),
 so a check costs O(path depth) per finding.
 

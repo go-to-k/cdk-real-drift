@@ -52,7 +52,9 @@ const EXPECTED: Record<
     },
     freeFormMapPaths: [],
     propertyPaths: [
+      'AssumeRolePolicyDocument.**',
       'Policies.*.PolicyDocument',
+      'Policies.*.PolicyDocument.**',
       'Policies.*.PolicyName',
       'Tags.*.Key',
       'Tags.*.Value',

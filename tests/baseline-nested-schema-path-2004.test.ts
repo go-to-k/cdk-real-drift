@@ -122,6 +122,34 @@ describe('#2004 nested: parseSchema propertyPaths', () => {
     ]);
   });
 
+  it('H2: an open object without `properties` is a boundary in every spelling', () => {
+    const info = parseSchema(
+      JSON.stringify({
+        properties: {
+          AddTrue: { type: 'object', additionalProperties: true },
+          Bare: { type: 'object' },
+          Multi: { type: ['string', 'object'] },
+          Branch: {
+            oneOf: [
+              { type: 'object', properties: { Fixed: {} } },
+              { type: 'object' },
+              { type: 'object', additionalProperties: true },
+            ],
+          },
+          Closed: { type: 'object', properties: { A: {} }, additionalProperties: false },
+        },
+      })
+    );
+    expect(info.propertyPaths).toEqual([
+      'AddTrue.**',
+      'Bare.**',
+      'Branch.**',
+      'Branch.Fixed',
+      'Closed.A',
+      'Multi.**',
+    ]);
+  });
+
   it('stops at free-form maps and at a recursive $ref (cycle guard)', () => {
     const info = parseSchema(
       JSON.stringify({
@@ -454,6 +482,80 @@ describe('#2004 nested: buildSchemaProperties (record)', () => {
     });
   });
 
+  it('H1: nothing at or below a boundary is gained or pended, after an unread or declined record', () => {
+    const top = [...TOP, 'Mixed', 'Tree'];
+    const prev = baseline({
+      schemaProperties: { [CLUSTER]: top },
+      schemaPropertyPaths: { [CLUSTER]: [...OLD_PATHS, 'Mixed.**', 'Tree.Child', 'Tree.Child.**'] },
+    });
+    // the current schema lists a fixed branch name under the map and inlines the recursion
+    const curPaths = {
+      [CLUSTER]: [...OLD_PATHS, 'Mixed.**', 'Mixed.Fixed', 'Tree.Child', 'Tree.Child.Value'],
+    };
+    const run = (findings: Finding[], modelRead?: string[]) =>
+      buildSchemaProperties({ [CLUSTER]: top }, findings, [], prev, {
+        typeByLogical: new Map([['Db', CLUSTER]]),
+        complete: ['Db'],
+        currentPaths: curPaths,
+        ...(modelRead && { modelRead }),
+      }).schemaPropertiesPending;
+    expect(run([], [])).toBeUndefined(); // unread model
+    const declined = [
+      undeclared({ path: 'Mixed.Fixed', freeFormKey: true }),
+      undeclared({ path: 'Tree.Child.Value' }),
+      undeclared({ path: 'Mixed' }),
+      undeclared({ path: 'Tree.Child' }),
+    ];
+    expect(run(declined)).toBeUndefined();
+    // so after the re-record both stay confirmed drift
+    const next = baseline({
+      schemaProperties: { [CLUSTER]: top },
+      schemaPropertyPaths: { [CLUSTER]: [...curPaths[CLUSTER]!, 'Tree.Child.**'] },
+    });
+    const opts = {
+      currentSchemaProperties: { [CLUSTER]: top },
+      currentSchemaPropertyPaths: curPaths,
+    };
+    expect(isDrift(undeclared({ path: 'Mixed.Fixed', freeFormKey: true }), next, opts)).toBe(true);
+    expect(isDrift(undeclared({ path: 'Tree.Child.Value' }), next, opts)).toBe(true);
+  });
+
+  it('H1: a declined key of a NEW top-level map still pends (the whole property is new)', () => {
+    const top = [...TOP, 'Params'];
+    const out = buildSchemaProperties(
+      { [CLUSTER]: top },
+      [undeclared({ path: 'Params.k', freeFormKey: true })],
+      [],
+      baseline(),
+      {
+        typeByLogical: TYPES,
+        complete: ['Db'],
+        currentPaths: { [CLUSTER]: [...NEW_PATHS, 'Params.**'] },
+      }
+    );
+    expect(out.schemaPropertiesPending).toEqual({ Db: ['Params.k'] });
+  });
+
+  it('M1: above the nested cap (no current paths) pending and the nested stamp are kept', () => {
+    const p = baseline({
+      schemaPropertyPaths: { [CLUSTER]: NEW_PATHS },
+      schemaPropertiesPending: { Db: [NEW_PATH, 'Rules[Key=x].Added'] },
+    });
+    const out = buildSchemaProperties(CURRENT, [undeclared()], [entry()], p, {
+      typeByLogical: TYPES,
+      complete: ['Db'],
+      currentPaths: undefined,
+    });
+    expect(out.schemaPropertiesPending).toEqual({ Db: ['Rules[Key=x].Added', NEW_PATH] });
+    expect(out.schemaPropertyPaths).toEqual({ [CLUSTER]: NEW_PATHS });
+    // back under the cap: still pending -> still inventory, not false drift
+    const next = baseline({
+      schemaPropertyPaths: out.schemaPropertyPaths!,
+      schemaPropertiesPending: out.schemaPropertiesPending!,
+    });
+    expect(isNew(undeclared({ path: 'Rules[Key=x].Added' }), next)).toBe(true);
+  });
+
   it('X4: a pending nested entry survives a re-record while its schema path is absent', () => {
     const p = baseline({
       schemaPropertyPaths: { [CLUSTER]: NEW_PATHS },
@@ -549,7 +651,8 @@ describe('#2004 nested: applyBaseline stays linear on a large stack', () => {
   // current-schema sizes, and one HOT resource whose findings and pending list both grow)
   // must roughly double the time. A per-finding scan of the stamp, the current schema,
   // `recorded` or a resource's pending list multiplies two doubled sizes, so it shows up as
-  // ~4x; the bound is 3x on the fastest of several runs.
+  // ~4x; the bound is 3x on the fastest of several runs, plus an absolute bound on the small
+  // case, which a scan that grows slower than that still exceeds.
   const fixture = (k: number) => {
     const TYPES = 5;
     const STAMP = 2000 * k;
@@ -621,5 +724,8 @@ describe('#2004 nested: applyBaseline stays linear on a large stack', () => {
     expect(two.out).toHaveLength(10_000 + 2000); // the recorded half is suppressed
     expect(two.ms).toBeLessThan(2000);
     expect(two.ms / one.ms).toBeLessThan(3);
+    // absolute bound on the small case (~15 ms measured; a per-finding scan of `recorded`
+    // measured ~80 ms), with margin for a slower CI host
+    expect(one.ms).toBeLessThan(60);
   });
 });
