@@ -126,8 +126,20 @@ describe('#660 item 1 restore-risk version-upgrade booleans', () => {
       const restoreProp = c.restoreProp;
       it(`${c.resourceType}: restored (${restoreProp} declared) undeclared ${c.flag}=false does NOT surface`, () => {
         // A restore inherits the source's false — a creation-time value, not a divergence.
+        // Every restore source is writeOnly in the real registry schema (ap-northeast-1), so the
+        // gate must read it before the writeOnly strip (#2004 review).
         const declared = { ...c.baseDeclared, [restoreProp]: c.restoreValue };
-        const f = classifyResource(mkRes(declared), { ...declared, [c.flag]: false }, emptySchema);
+        const writeOnlySchema: SchemaInfo = {
+          ...emptySchema,
+          writeOnly: new Set([restoreProp]),
+          writeOnlyPaths: [restoreProp],
+        };
+        const { [restoreProp]: _restoreSource, ...liveModel } = declared;
+        const f = classifyResource(
+          mkRes(declared),
+          { ...liveModel, [c.flag]: false },
+          writeOnlySchema
+        );
         expect(pathsByTier(f, 'undeclared')).not.toContain(c.flag);
       });
     } else {

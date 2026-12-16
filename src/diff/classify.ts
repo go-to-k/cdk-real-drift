@@ -224,6 +224,14 @@ const notRestored =
   (...restoreSourceKeys: string[]) =>
   ({ declared, declaredPreStrip }: OffStateContext): boolean =>
     restoreSourceKeys.every((k) => (declaredPreStrip ?? declared)[k] === undefined);
+// #2004: WithExpressConfiguration is writeOnly, so read it pre-strip. A parameter `Ref`
+// resolves a CFn Boolean to the string "true".
+const isExpressDeclared = (declared: Record<string, unknown> | undefined): boolean => {
+  const v = declared?.['WithExpressConfiguration'];
+  return v === true || v === 'true';
+};
+const isExpressCluster = ({ declared, declaredPreStrip }: OffStateContext): boolean =>
+  isExpressDeclared(declaredPreStrip ?? declared);
 const MEANINGFUL_WHEN_OFF: Record<string, Record<string, (ctx: OffStateContext) => boolean>> = {
   // A KMS key is always created enabled; `disable-key` (Enabled=false) is always meaningful.
   'AWS::KMS::Key': { Enabled: () => true },
@@ -354,8 +362,11 @@ const MEANINGFUL_WHEN_OFF: Record<string, Record<string, (ctx: OffStateContext) 
     // inherit the source's setting, so gate it like AutoMinorVersionUpgrade. An express-
     // configuration cluster is created with it OFF (the derived default in classifyResource).
     EnableVPCNetworking: (ctx) =>
-      (ctx.declaredPreStrip ?? ctx.declared)['WithExpressConfiguration'] !== true &&
-      notRestored('SnapshotIdentifier', 'SourceDBClusterIdentifier')(ctx),
+      !isExpressCluster(ctx) && notRestored('SnapshotIdentifier', 'SourceDBClusterIdentifier')(ctx),
+    // On an express cluster both are created ON (the derived defaults); an out-of-band disable
+    // reads `false`, which isTrivialEmpty would otherwise swallow. Off by default elsewhere.
+    EnableInternetAccessGateway: isExpressCluster,
+    EnableIAMDatabaseAuthentication: isExpressCluster,
   },
   // A Neptune DBInstance has no instance-level restore source (only AWS::Neptune::DBCluster
   // restores from a snapshot; its member instances are always CREATED fresh and read the flag
@@ -3698,7 +3709,7 @@ export function classifyResource(
   // from the pre-strip `declaredIn`) is created outside a VPC behind an internet access gateway,
   // with IAM auth, the `postgres` master user and a fixed Serverless v2 scaling block — all
   // live-confirmed on a barest express deploy. The user who wants otherwise declares them.
-  if (resourceType === 'AWS::RDS::DBCluster' && declaredIn?.['WithExpressConfiguration'] === true) {
+  if (resourceType === 'AWS::RDS::DBCluster' && isExpressDeclared(declaredIn)) {
     knownDef = {
       ...knownDef,
       EnableVPCNetworking: false,
@@ -5396,10 +5407,9 @@ export function classifyResource(
         isTrivialEmpty(d.stateValue) &&
         d.path in knownDef &&
         deepEqual(d.awsValue, knownDef[d.path]) &&
-        !(
-          MEANINGFUL_WHEN_OFF[resourceType]?.[d.path]?.({ declared, live, declaredPreStrip }) ??
-          false
-        )
+        // No `declaredPreStrip` here on purpose: a DECLARED off-state diverging from live is
+        // drift even on a restored resource, so the restore gate must not apply (#2004 review).
+        !(MEANINGFUL_WHEN_OFF[resourceType]?.[d.path]?.({ declared, live }) ?? false)
       )
         continue;
       // An UNORDERED_OBJECT_ARRAY element drift: the array was sorted on BOTH sides before

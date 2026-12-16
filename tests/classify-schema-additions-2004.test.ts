@@ -171,6 +171,71 @@ describe('#2004 express-configuration Aurora cluster', () => {
       EnableVPCNetworking: true,
       EnableInternetAccessGateway: false,
     });
-    expect(tier(findings, 'undeclared')).toEqual(['EnableVPCNetworking']);
+    expect(tier(findings, 'undeclared')).toEqual([
+      'EnableInternetAccessGateway',
+      'EnableVPCNetworking',
+    ]);
+  });
+
+  it('an out-of-band disable of the gateway or IAM auth on an express cluster surfaces', () => {
+    const findings = express({
+      ...expressLive,
+      EnableInternetAccessGateway: false,
+      EnableIAMDatabaseAuthentication: false,
+    });
+    expect(tier(findings, 'undeclared')).toEqual([
+      'EnableIAMDatabaseAuthentication',
+      'EnableInternetAccessGateway',
+    ]);
+  });
+
+  it('a non-express cluster reading the gateway and IAM auth off stays clean', () => {
+    const findings = cluster({
+      EnableVPCNetworking: true,
+      EnableInternetAccessGateway: false,
+      EnableIAMDatabaseAuthentication: false,
+    });
+    expect(tier(findings, 'undeclared')).toEqual([]);
+  });
+});
+
+describe('#2004 review: restore gate and string booleans', () => {
+  it('a DECLARED AutoMinorVersionUpgrade=false on a restored cluster still surfaces when live is true', () => {
+    const findings = classifyResource(
+      {
+        logicalId: 'Cluster',
+        resourceType: 'AWS::RDS::DBCluster',
+        physicalId: 'restored',
+        declared: { Engine: 'mysql', SnapshotIdentifier: 'snap', AutoMinorVersionUpgrade: false },
+      },
+      { Engine: 'mysql', AutoMinorVersionUpgrade: true },
+      emptySchema(['SnapshotIdentifier'])
+    );
+    expect(tier(findings, 'declared')).toEqual(['AutoMinorVersionUpgrade']);
+  });
+
+  it('WithExpressConfiguration resolved to the string "true" is treated as express', () => {
+    const findings = classifyResource(
+      {
+        logicalId: 'Cluster',
+        resourceType: 'AWS::RDS::DBCluster',
+        physicalId: 'express',
+        declared: { Engine: 'aurora-postgresql', WithExpressConfiguration: 'true' },
+      },
+      {
+        Engine: 'aurora-postgresql',
+        EnableVPCNetworking: false,
+        EnableInternetAccessGateway: true,
+        EnableIAMDatabaseAuthentication: true,
+        MasterUsername: 'postgres',
+        ServerlessV2ScalingConfiguration: {
+          SecondsUntilAutoPause: 300,
+          MinCapacity: 0,
+          MaxCapacity: 16,
+        },
+      },
+      emptySchema(['WithExpressConfiguration'])
+    );
+    expect(tier(findings, 'undeclared')).toEqual([]);
   });
 });
