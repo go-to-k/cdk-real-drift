@@ -197,12 +197,42 @@ export function formatSurvivingDrift(remaining: Finding[], stackName = '', cap =
  * (the folded would just nag forever), whereas deselecting a standout to "record the rest"
  * IS useful — so standouts toggle, the folded always record. Pure + exported.
  */
-export function recordSelectMessage(stackName: string, region: string, foldedCount = 0): string {
+export function recordSelectMessage(
+  stackName: string,
+  region: string,
+  foldedCount = 0,
+  newSchemaCount = 0
+): string {
   const fold =
     foldedCount > 0
       ? `; +${foldedCount} folded sub-key(s) ALWAYS recorded too (--verbose to itemize)`
       : '';
-  return `${stackLabel(stackName, region)}: select undeclared value(s) to record (unselected stay reported)${fold}`;
+  // #2004: a new-schema value is never a row — it is recorded automatically, disclosed here
+  const auto =
+    newSchemaCount > 0
+      ? `; +${newSchemaCount} new schema property value(s) recorded automatically`
+      : '';
+  return `${stackLabel(stackName, region)}: select undeclared value(s) to record (unselected stay reported)${fold}${auto}`;
+}
+
+/**
+ * #2004: the recordedKeys of the values `check` flags `newSchemaProperty` against `existing`
+ * and the schema fetched this run — values AWS added to the resource schema after the last
+ * record. They are pre-existing AWS-assigned values, not user decisions, so every record path
+ * (the record verb, check's menu record and its per-finding picker) records them
+ * automatically; only `ignore` keeps one out of the baseline. Exported for tests.
+ */
+export function newSchemaPropertyKeys(
+  findings: Finding[],
+  existing: BaselineFile | undefined,
+  desired: Pick<Desired, 'resources' | 'schemaPropertiesByType' | 'schemaPropertyPathsByType'>
+): Set<string> {
+  if (!existing) return new Set();
+  return new Set(
+    applyBaseline(findings, existing, revertBaselineOpts(desired))
+      .filter((f) => f.newSchemaProperty === true)
+      .map((f) => recordedKey(f))
+  );
 }
 
 /**
@@ -596,6 +626,7 @@ export async function recordStack(p: RecordStackParams): Promise<RecordResult> {
   // mismatch. `loadBaseline` already guards the stack/region axes; this covers the account
   // axis, matching the check/ignore/revert callers (throws → caller surfaces exit 2).
   if (existing) checkBaselineAccount(existing, desired.accountId, stackName);
+  const newSchemaKeys = newSchemaPropertyKeys(findings, existing, desired); // #2004: auto-recorded
   if (!yes && existing)
     console.error(
       `note: ${stackLabel(stackName, region)}: will overwrite the existing baseline file on confirm (nothing written yet; it is git-tracked — review the diff afterwards). Pass --yes to silence.`
@@ -692,7 +723,10 @@ export async function recordStack(p: RecordStackParams): Promise<RecordResult> {
       // directly (no second prompt). Otherwise show the record multiselect.
       let picked: string[];
       if (preselectedKeys) {
-        picked = changed.map((e) => recordedKey(e)).filter((k) => preselectedKeys.has(k));
+        // #2004: a new-schema value rides along with any record the picker chose
+        picked = changed
+          .map((e) => recordedKey(e))
+          .filter((k) => preselectedKeys.has(k) || newSchemaKeys.has(k));
       } else {
         // Mirror the report's R96 fold: itemize only the STANDOUT (non-nested) values; the
         // folded nested sub-keys (the `undeclared-subkey` mass) are ALWAYS recorded and the
@@ -702,12 +736,23 @@ export async function recordStack(p: RecordStackParams): Promise<RecordResult> {
         // possible (the folded still record). To record nothing, cancel (esc). `--verbose`
         // (expandNested) itemizes every nested value as its own row instead (`--show-all` is
         // the separate inventory mode — it suppresses this prompt, so it can't itemize here).
-        const { standout, folded } = splitFoldedNested(changed, findings, expandNested);
+        // #2004: new-schema values are never offered as rows; they always record.
+        const autoNew = changed.filter((e) => newSchemaKeys.has(recordedKey(e)));
+        const { standout, folded } = splitFoldedNested(
+          changed.filter((e) => !newSchemaKeys.has(recordedKey(e))),
+          findings,
+          expandNested
+        );
         if (standout.length === 0) {
           // Nothing to itemize (every changed value is a folded nested sub-key — the common
-          // all-nested first run). A Yes/No commit replaces the empty multiselect.
+          // all-nested first run — or a new-schema value). A Yes/No commit replaces the
+          // empty multiselect.
+          const what = [
+            ...(folded.length > 0 ? [`${folded.length} undeclared sub-key value(s)`] : []),
+            ...(autoNew.length > 0 ? [`${autoNew.length} new schema property value(s)`] : []),
+          ].join(' and ');
           const proceed = await confirm({
-            message: `${stackLabel(stackName, region)}: record ${folded.length} undeclared sub-key value(s)? (--verbose to itemize each)`,
+            message: `${stackLabel(stackName, region)}: record ${what}? (--verbose to itemize each)`,
             initialValue: true,
           });
           if (isCancel(proceed) || !proceed) {
@@ -718,7 +763,7 @@ export async function recordStack(p: RecordStackParams): Promise<RecordResult> {
         } else {
           const declaredModel = declaredKeysByLogical(desired.resources);
           const fromPrompt = await bulkMultiselect(
-            recordSelectMessage(stackName, region, folded.length),
+            recordSelectMessage(stackName, region, folded.length, autoNew.length),
             standout.map((e) => {
               // #758: a `changed` standout that has a MATCHING baseline entry is a recorded
               // value CHANGED out of band — show `recorded → live` and default it UNSELECTED
@@ -740,8 +785,13 @@ export async function recordStack(p: RecordStackParams): Promise<RecordResult> {
             console.error(`note: ${stackName}: record cancelled — baseline unchanged`);
             return { wrote: false, refused: false };
           }
-          // the folded nested values are always recorded alongside the picked standouts
-          picked = [...fromPrompt, ...folded.map((e) => recordedKey(e))];
+          // the folded nested values and the new-schema values are always recorded alongside
+          // the picked standouts
+          picked = [
+            ...fromPrompt,
+            ...folded.map((e) => recordedKey(e)),
+            ...autoNew.map((e) => recordedKey(e)),
+          ];
         }
       }
       const selectedChanged = selectRecorded(findings, new Set(picked));
@@ -819,7 +869,6 @@ export async function recordStack(p: RecordStackParams): Promise<RecordResult> {
       schemaProperties: desired.schemaPropertiesByType,
       schemaPropertyPaths: desired.schemaPropertyPathsByType,
       templateTypeByLogical: new Map(desired.resources.map((r) => [r.logicalId, r.resourceType])),
-      modelReadLogicalIds: desired.modelReadLogicalIds,
       // declared models so the recordable-generated content hashes (Lambda CodeSha256,
       // Glue ScriptSha256) are stamped with their declared-source fingerprint — a later
       // legit code deploy then voids the stale hash instead of false-surfacing it.

@@ -986,7 +986,7 @@ replace it — lives in [why-a-baseline-file.md](why-a-baseline-file.md).
   "observedDefaults": [ { "logicalId", "resourceType", "path" }, ... ],
   "enumeratedParents": [ { "logicalId", "resourceType" }, ... ],
   "schemaProperties": { "<resourceType>": [ "<top-level schema property>", ... ] },
-  "schemaPropertiesPending": { "<logicalId>": [ "<property or value path not yet captured>" ] },
+  "schemaPropertiesPending": { "<logicalId>": [ "<value path>" ] },  // legacy 0.32.0, read only
   "schemaPropertyPaths": { "<resourceType>": [ "<nested schema path, e.g. A.B or A.*.B>", ... ] } }
 ```
 
@@ -1065,25 +1065,29 @@ property is absent from the stamp but present in the current schema is tagged
 `unrecorded` + `newSchemaProperty` with the note `new schema property, not yet recorded`
 — inventory, not `--fail` drift. A key in NEITHER schema (a cdkrd-synthesized or
 SDK-override reader key) keeps the confirmed drift, so override types need no
-special case. The stamp always advances; the exception is per RESOURCE
-(`schemaPropertiesPending`, logicalId -> property names or value paths): when the
-stamp gains a name, a complete resource keeps the whole NAME pending only if its OWN
-live model went unread this run (no physical id / deleted / not readable / schema
-unavailable, or a whole-resource readGap; a child-scan gap on a read parent does not
-count), else exactly the PATHS that went uncaptured under it — a readGap's own path
-(never its ancestor) and each declined value. Those values stay inventory; a
-correctly-read sibling of the same type, a recorded child of the property (compared
-against its entry), a correctly-read sibling path and a child that appears later are
-watched as usual. A pending entry never widens: it is kept as is while its property is
-absent from the current schema, the model went unread, or its own value (or a
-container of it) went uncaptured, and otherwise shrinks to the narrower uncaptured
-paths under it, so a record that captures the value (or reads it unset) clears it. An
-IGNORED never-recorded value does not create a pending entry that matters: the existing
-#1078 rule takes its whole resource out of `completeResources`, so every entry-less
-value on that resource is `unrecorded` anyway. Map lookups use own keys only, so a
-logicalId like `constructor` is safe. The `added`-tier and `observedDefaults`
-mechanisms are out of scope (neither keys on a schema property). An old baseline or an
-unstamped type keeps the pre-#2004 behavior.
+special case.
+
+**Auto-record.** A value flagged `newSchemaProperty` is a pre-existing AWS-assigned value,
+not a user decision, so `record` ALWAYS records it: every path that writes the baseline
+goes through `recordStack`, which computes the flagged keys (`newSchemaPropertyKeys`) and
+adds them to the record verb's multiselect, check's menu record and check's per-finding
+picker (where the row is tagged "recorded with any record"). They are never offered as a
+declinable row; the multiselect header and the Yes/No prompt disclose their count.
+`record --yes` records everything anyway. `ignore` still keeps one out of the baseline.
+After a record both stamps advance to the union of the previous and the current schema
+UNCONDITIONALLY, with no per-resource or per-path exception. If a resource's model went
+unread at record (no physical id, deleted, not readable, schema unavailable), its new
+values were not captured and read as "appeared since record" drift on the next check:
+the accepted cost, in the safe direction. Map lookups use own keys only, so a logicalId
+like `constructor` is safe. The `added`-tier and `observedDefaults` mechanisms are out of
+scope (neither keys on a schema property). An old baseline or an unstamped type keeps the
+pre-#2004 behavior.
+
+**Legacy `schemaPropertiesPending`.** 0.32.0 kept a per-resource exception for new values a
+record left uncaptured. The key is still accepted (validated) on load, and an entry-less
+value at an entry's exact path or below it stays new-schema inventory, so an old baseline
+does not turn red; a `*` step is never honoured. It is never written: the next `record`
+records those values and drops the key.
 
 **Nested schema paths.** AWS also adds sub-properties under an EXISTING property
 (Aurora `ServerlessV2ScalingConfiguration.SecondsUntilAutoPause`). `record` therefore
@@ -1108,21 +1112,8 @@ schema that later expands a recursive definition one level further (an inlined c
 cannot make an existing value below the stamped boundary look new. A type without a
 nested stamp (a baseline written before it) keeps the nested drift.
 
-Pending follows the same rule as for top-level names, per value path: a declined or
-read-gapped value at or under a newly stamped nested path pends its own path; a declined
-or read-gapped CONTAINER of one (`Rules[Key=x]` over a gained `Rules.*.New`) pends the
-gained path narrowed to that element (`Rules[Key=x].New`). Only when the resource's
-model went unread is the gained schema path itself pending, and its `*` step matches any
-element until a record narrows it to the uncaptured elements, so a value added out of band
-on another element later is drift. A pending entry is kept while the nested schema path it
-sits under is absent from the current schema (the nested twin of R1), and every pending
-entry is kept as is while the type has no current nested paths (above the cap), exactly
-as for an unfetched schema. Nothing at or below a boundary marker in either list is ever a
-gained nested path, so no nested pending entry is created there (nor for a `freeFormKey`
-value); a declined key of a NEW top-level map property still pends through the top-level
-rule, because the whole property is new. Every membership
-test reads Sets built once per type and per resource (recorded entries are indexed too),
-so a check costs O(path depth) per finding.
+Every membership test reads Sets built once per type and per resource (recorded entries
+are indexed too), so a check costs O(path depth) per finding.
 
 Known limits, all on the safe side (the value stays drift): a property AWS adds below a
 recursive definition's first expansion, below a structured map value

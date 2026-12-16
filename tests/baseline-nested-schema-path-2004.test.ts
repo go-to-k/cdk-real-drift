@@ -300,7 +300,7 @@ describe('#2004 nested: applyBaseline', () => {
     expect(isNew(undeclared({ path: 'Brand.Sub' }), baseline(), opts)).toBe(true);
   });
 
-  it('T1: a value strictly under a pending value path is new; a near-miss sibling is drift', () => {
+  it('compat: a 0.32.0 pending value path covers its descendants only, never a sibling', () => {
     const b = baseline({
       schemaPropertyPaths: { [CLUSTER]: NEW_PATHS },
       schemaPropertiesPending: { Db: ['Rules[Key=x].Added'] },
@@ -349,240 +349,43 @@ describe('#2004 nested: applyBaseline', () => {
 });
 
 describe('#2004 nested: buildSchemaProperties (record)', () => {
-  const TYPES = new Map([
-    ['Db', CLUSTER],
-    ['Db2', CLUSTER],
-  ]);
-  const build = (
-    findings: Finding[],
-    recorded: RecordedEntry[] = [],
-    previous: BaselineFile = baseline(),
-    extra: { modelRead?: string[]; currentPaths?: Record<string, string[]> } = {}
-  ) =>
-    buildSchemaProperties(CURRENT, findings, recorded, previous, {
-      typeByLogical: TYPES,
-      complete: ['Db', 'Db2'],
-      currentPaths: CURRENT_PATHS,
-      ...extra,
-    });
-  const entry = (path = NEW_PATH, logicalId = 'Db'): RecordedEntry => ({
-    logicalId,
-    resourceType: CLUSTER,
-    path,
-    value: 300,
-  });
+  const TYPES = new Map([['Db', CLUSTER]]);
 
-  it('advances the nested stamp as the union, with nothing pending when the value was recorded', () => {
-    const prev = baseline({ schemaPropertyPaths: { [CLUSTER]: [...OLD_PATHS, 'Gone.Path'] } });
-    expect(build([undeclared()], [entry()], prev)).toEqual({
+  it('advances the nested stamp to the union unconditionally, and writes no pending map', () => {
+    const prev = baseline({
+      schemaPropertyPaths: { [CLUSTER]: [...OLD_PATHS, 'Gone.Path'] },
+      schemaPropertiesPending: { Db: [NEW_PATH] },
+    });
+    expect(
+      buildSchemaProperties(CURRENT, prev, { typeByLogical: TYPES, currentPaths: CURRENT_PATHS })
+    ).toEqual({
       schemaProperties: { [CLUSTER]: [...TOP].sort() },
       schemaPropertyPaths: { [CLUSTER]: [...NEW_PATHS, 'Gone.Path'].sort() },
     });
   });
 
-  it('first nested stamp (a 0.32.0 baseline): stamp as is, nothing pending', () => {
-    const out = build([undeclared()], [], baseline({ schemaPropertyPaths: undefined }));
+  it('first nested stamp (a 0.32.0 baseline): stamp as is', () => {
+    const out = buildSchemaProperties(CURRENT, baseline({ schemaPropertyPaths: undefined }), {
+      typeByLogical: TYPES,
+      currentPaths: CURRENT_PATHS,
+    });
     expect(out.schemaPropertyPaths).toEqual(CURRENT_PATHS);
-    expect(out.schemaPropertiesPending).toBeUndefined();
   });
 
-  it('carries the nested stamp of an unfetched type; prunes a type that left the template', () => {
+  it('carries the nested stamp of an unfetched or over-cap type; prunes a departed type', () => {
     const prev = baseline({
       schemaPropertyPaths: { [CLUSTER]: OLD_PATHS, 'AWS::Gone::T': ['A.B'] },
     });
-    const out = buildSchemaProperties(undefined, [], [], prev, {
-      typeByLogical: TYPES,
-      complete: ['Db'],
-      currentPaths: undefined,
-    });
-    expect(out.schemaPropertyPaths).toEqual({ [CLUSTER]: OLD_PATHS });
+    // unfetched (no schema at all) and over the cap (names but no nested paths) alike
+    for (const current of [undefined, CURRENT])
+      expect(
+        buildSchemaProperties(current, prev, { typeByLogical: TYPES, currentPaths: undefined })
+          .schemaPropertyPaths
+      ).toEqual({ [CLUSTER]: OLD_PATHS });
   });
 
   it('omits the nested stamp when nothing is known', () => {
-    const out = buildSchemaProperties(undefined, [], [], undefined, {});
-    expect(out).toEqual({});
-  });
-
-  it('a DECLINED nested value is pending on its own path and resource only', () => {
-    const out = build([undeclared(), undeclared({ logicalId: 'Db2' })], [entry(NEW_PATH, 'Db2')]);
-    expect(out.schemaPropertiesPending).toEqual({ Db: [NEW_PATH] });
-  });
-
-  it('a declined array-item value under a new nested path pends that element only', () => {
-    const out = build([undeclared({ path: 'Rules[Key=x].Added' })]);
-    expect(out.schemaPropertiesPending).toEqual({ Db: ['Rules[Key=x].Added'] });
-  });
-
-  it('an UNREAD model pends the gained schema paths (a `*` matches any element)', () => {
-    const out = build([], [], baseline(), { modelRead: ['Db2'] });
-    expect(out.schemaPropertiesPending).toEqual({
-      Db: ['Rules.*.Added', NEW_PATH],
-    });
-    const next = baseline({
-      completeResources: ['Db', 'Db2'],
-      schemaPropertyPaths: { [CLUSTER]: NEW_PATHS },
-      schemaPropertiesPending: out.schemaPropertiesPending!,
-    });
-    expect(isNew(undeclared({ path: 'Rules[Key=y].Added.Deep' }), next)).toBe(true);
-    expect(isDrift(undeclared({ path: 'Rules[Key=y].Name' }), next)).toBe(true);
-    expect(isDrift(undeclared({ logicalId: 'Db2' }), next)).toBe(true);
-  });
-
-  it('pending lifecycle: a pattern narrows to the declined element, then clears when captured', () => {
-    const p1 = baseline({
-      schemaPropertyPaths: { [CLUSTER]: NEW_PATHS },
-      schemaPropertiesPending: { Db: ['Rules.*.Added'] },
-    });
-    const declined = undeclared({ path: 'Rules[Key=x].Added' });
-    const recordedY = undeclared({ path: 'Rules[Key=y].Added' });
-    const out = build([declined, recordedY], [entry('Rules[Key=y].Added')], p1);
-    expect(out.schemaPropertiesPending).toEqual({ Db: ['Rules[Key=x].Added'] });
-    const p2 = baseline({
-      schemaPropertyPaths: { [CLUSTER]: NEW_PATHS },
-      schemaPropertiesPending: out.schemaPropertiesPending!,
-    });
-    // a strict container left uncaptured keeps the entry as is (never widens)
-    const parent = undeclared({ path: 'Rules[Key=x]' });
-    expect(build([parent], [], p2).schemaPropertiesPending).toEqual({
-      Db: ['Rules[Key=x].Added'],
-    });
-    // captured -> cleared
-    expect(
-      build([declined], [entry('Rules[Key=x].Added')], p2).schemaPropertiesPending
-    ).toBeUndefined();
-  });
-
-  it('X1: a declined container on ONE element narrows a pattern to that element', () => {
-    const p = baseline({
-      schemaPropertyPaths: { [CLUSTER]: NEW_PATHS },
-      schemaPropertiesPending: { Db: ['Rules.*.Added'] },
-    });
-    const out = build([undeclared({ path: 'Rules[Key=x]' })], [], p).schemaPropertiesPending;
-    expect(out).toEqual({ Db: ['Rules[Key=x].Added'] });
-    const next = baseline({
-      schemaPropertyPaths: { [CLUSTER]: NEW_PATHS },
-      schemaPropertiesPending: out!,
-    });
-    // a value added out of band later on ANOTHER element is drift
-    expect(isDrift(undeclared({ path: 'Rules[Key=y].Added' }), next)).toBe(true);
-    expect(isNew(undeclared({ path: 'Rules[Key=x].Added' }), next)).toBe(true);
-  });
-
-  it('X1: a declined container of a GAINED nested path pends it on that element only', () => {
-    expect(build([undeclared({ path: 'Rules[Key=x]' })]).schemaPropertiesPending).toEqual({
-      Db: ['Rules[Key=x].Added'],
-    });
-  });
-
-  it('X3: a readGap on the PARENT of a gained child pends the child', () => {
-    const gap = (path: string): Finding => ({ ...undeclared({ path }), tier: 'readGap' });
-    expect(build([gap(SV2)]).schemaPropertiesPending).toEqual({ Db: [NEW_PATH] });
-    expect(build([gap('Rules[Key=x]')]).schemaPropertiesPending).toEqual({
-      Db: ['Rules[Key=x].Added'],
-    });
-  });
-
-  it('H1: nothing at or below a boundary is gained or pended, after an unread or declined record', () => {
-    const top = [...TOP, 'Mixed', 'Tree'];
-    const prev = baseline({
-      schemaProperties: { [CLUSTER]: top },
-      schemaPropertyPaths: { [CLUSTER]: [...OLD_PATHS, 'Mixed.**', 'Tree.Child', 'Tree.Child.**'] },
-    });
-    // the current schema lists a fixed branch name under the map and inlines the recursion
-    const curPaths = {
-      [CLUSTER]: [...OLD_PATHS, 'Mixed.**', 'Mixed.Fixed', 'Tree.Child', 'Tree.Child.Value'],
-    };
-    const run = (findings: Finding[], modelRead?: string[]) =>
-      buildSchemaProperties({ [CLUSTER]: top }, findings, [], prev, {
-        typeByLogical: new Map([['Db', CLUSTER]]),
-        complete: ['Db'],
-        currentPaths: curPaths,
-        ...(modelRead && { modelRead }),
-      }).schemaPropertiesPending;
-    expect(run([], [])).toBeUndefined(); // unread model
-    const declined = [
-      undeclared({ path: 'Mixed.Fixed', freeFormKey: true }),
-      undeclared({ path: 'Tree.Child.Value' }),
-      undeclared({ path: 'Mixed' }),
-      undeclared({ path: 'Tree.Child' }),
-    ];
-    expect(run(declined)).toBeUndefined();
-    // so after the re-record both stay confirmed drift
-    const next = baseline({
-      schemaProperties: { [CLUSTER]: top },
-      schemaPropertyPaths: { [CLUSTER]: [...curPaths[CLUSTER]!, 'Tree.Child.**'] },
-    });
-    const opts = {
-      currentSchemaProperties: { [CLUSTER]: top },
-      currentSchemaPropertyPaths: curPaths,
-    };
-    expect(isDrift(undeclared({ path: 'Mixed.Fixed', freeFormKey: true }), next, opts)).toBe(true);
-    expect(isDrift(undeclared({ path: 'Tree.Child.Value' }), next, opts)).toBe(true);
-  });
-
-  it('H1: a declined key of a NEW top-level map still pends (the whole property is new)', () => {
-    const top = [...TOP, 'Params'];
-    const out = buildSchemaProperties(
-      { [CLUSTER]: top },
-      [undeclared({ path: 'Params.k', freeFormKey: true })],
-      [],
-      baseline(),
-      {
-        typeByLogical: TYPES,
-        complete: ['Db'],
-        currentPaths: { [CLUSTER]: [...NEW_PATHS, 'Params.**'] },
-      }
-    );
-    expect(out.schemaPropertiesPending).toEqual({ Db: ['Params.k'] });
-  });
-
-  it('M1: above the nested cap (no current paths) pending and the nested stamp are kept', () => {
-    const p = baseline({
-      schemaPropertyPaths: { [CLUSTER]: NEW_PATHS },
-      schemaPropertiesPending: { Db: [NEW_PATH, 'Rules[Key=x].Added'] },
-    });
-    const out = buildSchemaProperties(CURRENT, [undeclared()], [entry()], p, {
-      typeByLogical: TYPES,
-      complete: ['Db'],
-      currentPaths: undefined,
-    });
-    expect(out.schemaPropertiesPending).toEqual({ Db: ['Rules[Key=x].Added', NEW_PATH] });
-    expect(out.schemaPropertyPaths).toEqual({ [CLUSTER]: NEW_PATHS });
-    // back under the cap: still pending -> still inventory, not false drift
-    const next = baseline({
-      schemaPropertyPaths: out.schemaPropertyPaths!,
-      schemaPropertiesPending: out.schemaPropertiesPending!,
-    });
-    expect(isNew(undeclared({ path: 'Rules[Key=x].Added' }), next)).toBe(true);
-  });
-
-  it('X4: a pending nested entry survives a re-record while its schema path is absent', () => {
-    const p = baseline({
-      schemaPropertyPaths: { [CLUSTER]: NEW_PATHS },
-      schemaPropertiesPending: { Db: [NEW_PATH] },
-    });
-    const shrunk = { [CLUSTER]: NEW_PATHS.filter((x) => x !== NEW_PATH) };
-    const out = build([], [], p, { currentPaths: shrunk });
-    expect(out.schemaPropertiesPending).toEqual({ Db: [NEW_PATH] });
-    expect(out.schemaPropertyPaths?.[CLUSTER]).toContain(NEW_PATH); // the union keeps it
-    // back in the schema and still uncaptured -> still pending; captured -> cleared
-    expect(build([undeclared()], [], p).schemaPropertiesPending).toEqual({ Db: [NEW_PATH] });
-    expect(build([undeclared()], [entry()], p).schemaPropertiesPending).toBeUndefined();
-  });
-
-  it('T4: a gained top-level name with nested paths pends only through the top-level rule', () => {
-    const out = buildSchemaProperties(
-      { [CLUSTER]: [...TOP, 'Brand'] },
-      [undeclared({ path: 'Brand.Sub' })],
-      [],
-      baseline(),
-      {
-        typeByLogical: TYPES,
-        complete: ['Db'],
-        currentPaths: { [CLUSTER]: [...NEW_PATHS, 'Brand.Sub'] },
-      }
-    );
-    expect(out.schemaPropertiesPending).toEqual({ Db: ['Brand.Sub'] });
+    expect(buildSchemaProperties(undefined, undefined, {})).toEqual({});
   });
 });
 
@@ -643,6 +446,52 @@ describe('#2004 nested: baseline file round trip, validation and lifecycle', () 
     const changed = applyBaseline([undeclared({ actual: 600 })], next, OPTS)[0]!;
     expect(changed.unrecorded).toBeUndefined();
     expect(changed.desired).toBe(300);
+  });
+});
+
+describe('#2004 nested: top-level and nested parity', () => {
+  let cwd: string;
+  let dir: string;
+  beforeEach(async () => {
+    cwd = process.cwd();
+    dir = await mkdtemp(join(tmpdir(), 'cdkrd-parity-2004-'));
+    process.chdir(dir);
+  });
+  afterEach(async () => {
+    process.chdir(cwd);
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('both are inventory before record, recorded by it, and drift on a later change', async () => {
+    const top = [...TOP, 'Brand'];
+    const opts = {
+      currentSchemaProperties: { [CLUSTER]: top },
+      currentSchemaPropertyPaths: CURRENT_PATHS,
+    };
+    const prior = baseline(); // stamps TOP / OLD_PATHS: Brand and NEW_PATH are both new
+    const topNew = undeclared({ path: 'Brand', actual: 'x' });
+    const nestedNew = undeclared();
+    expect(applyBaseline([topNew, nestedNew], prior, opts).map((f) => f.newSchemaProperty)).toEqual(
+      [true, true]
+    );
+    await writeBaseline('s', 'r', '111122223333', [topNew, nestedNew], '{}', undefined, {
+      allLogicalIds: ['Db'],
+      previous: prior,
+      schemaProperties: { [CLUSTER]: top },
+      schemaPropertyPaths: CURRENT_PATHS,
+      templateTypeByLogical: new Map([['Db', CLUSTER]]),
+    });
+    const next = (await loadBaseline('s', '111122223333', 'r'))!;
+    expect(applyBaseline([topNew, nestedNew], next, opts)).toEqual([]);
+    const changed = applyBaseline(
+      [undeclared({ path: 'Brand', actual: 'y' }), undeclared({ actual: 600 })],
+      next,
+      opts
+    );
+    expect(changed.map((f) => [f.unrecorded, f.desired])).toEqual([
+      [undefined, 'x'],
+      [undefined, 300],
+    ]);
   });
 });
 

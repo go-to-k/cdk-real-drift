@@ -103,7 +103,7 @@ const tierTag = (f: Finding): string =>
     ? 'CFn-declared'
     : f.tier === 'added'
       ? `added resource · live-only${f.unrecorded ? ' · unrecorded' : ''}`
-      : `CFn-undeclared · live-only${f.unrecorded ? ' · unrecorded' : ''}${f.newSchemaProperty ? ' · new schema property' : ''}`;
+      : `CFn-undeclared · live-only${f.unrecorded ? ' · unrecorded' : ''}${f.newSchemaProperty ? ' · new schema property (recorded with any record)' : ''}`;
 
 // Show `attributeKey` (e.g. `LoadBalancerAttributes[idle_timeout.timeout_seconds]`)
 // so ELB attribute-bag rows are distinguishable in the picker — without it the bag's
