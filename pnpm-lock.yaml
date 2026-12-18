@@ -190,7 +190,7 @@ importers:
     dependencies:
       '@aws-cdk/cloud-assembly-api':
         specifier: ^3.0.0
-        version: 3.1.0(@aws-cdk/cloud-assembly-schema@55.7.0)
+        version: 3.1.1(@aws-cdk/cloud-assembly-schema@56.0.0)
       '@aws-cdk/toolkit-lib':
         specifier: ^1.46.0
         version: 1.46.2(@aws-cdk/cli-plugin-contract@2.182.2)
@@ -449,6 +449,12 @@ packages:
     peerDependencies:
       '@aws-cdk/cloud-assembly-schema': '>=55.7.0'
 
+  '@aws-cdk/cloud-assembly-api@3.1.1':
+    resolution: {integrity: sha512-MYhwNHn4vdBe/OqqOa1wuGq49EXrc5krgvsZ05LG4AaNfv5buGi0gDQlKrSTo8IuC4xMdxQ28ySJWLnoNvEdEg==}
+    engines: {node: '>= 22.0.0'}
+    peerDependencies:
+      '@aws-cdk/cloud-assembly-schema': '>=56.0.0'
+
   '@aws-cdk/cloud-assembly-schema@55.3.0':
     resolution: {integrity: sha512-V40A9DFnKSB8kS615QaaMxLEyWRhHhPWz6fTlssT5fr61BAPgY+dduRtgN3wEo1IyV/zURuhVEfDIKyE8JzSNw==}
     engines: {node: '>= 18.0.0'}
@@ -459,6 +465,13 @@ packages:
   '@aws-cdk/cloud-assembly-schema@55.7.0':
     resolution: {integrity: sha512-sgGkFDggs9mKQgUrpnMgCDq/suZ6mVpT1925rpemR1M8wempVtVtbT6WeEWsS15jZoxKY9a9xqSQbyG+BdT5aA==}
     engines: {node: '>= 18.0.0'}
+    bundledDependencies:
+      - jsonschema
+      - semver
+
+  '@aws-cdk/cloud-assembly-schema@56.0.0':
+    resolution: {integrity: sha512-bc3On5mRpcZ8gPXn646eWBzenM22+tkFgeA8GHJf1bdBTjhW7dLWPqtAKDSDN9krMQyOLWaHXf4c94I75vU1XA==}
+    engines: {node: '>= 22.0.0'}
     bundledDependencies:
       - jsonschema
       - semver
@@ -2783,9 +2796,17 @@ snapshots:
       jsonschema: 1.5.0
       semver: 7.8.6
 
+  '@aws-cdk/cloud-assembly-api@3.1.1(@aws-cdk/cloud-assembly-schema@56.0.0)':
+    dependencies:
+      '@aws-cdk/cloud-assembly-schema': 56.0.0
+      jsonschema: 1.5.0
+      semver: 7.8.6
+
   '@aws-cdk/cloud-assembly-schema@55.3.0': {}
 
   '@aws-cdk/cloud-assembly-schema@55.7.0': {}
+
+  '@aws-cdk/cloud-assembly-schema@56.0.0': {}
 
   '@aws-cdk/cloudformation-diff@2.187.8(@aws-sdk/client-cloudformation@3.1175.0)':
     dependencies:
