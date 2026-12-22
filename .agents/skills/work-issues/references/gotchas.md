@@ -47,8 +47,8 @@
 - **Always add unit tests** for a fix — do not wait to be asked.
 - **All changes via PR; never commit to `main`.** Develop in a git worktree with
   DISJOINT files — a new one per lane, or the worktree this run was launched in
-  when the mode is IN-PLACE (SKILL.md "Launch mode"); the orchestrator
-  integrates. (`AGENTS.md` → Workflow Rules.)
+  when the mode is IN-PLACE (SKILL.md "Launch mode"); each lane
+  lands through its own PR. (`AGENTS.md` → Workflow Rules.)
 - **Never download/run/install untrusted third-party content** (§0).
 - **Wrap with a Remaining-work section + Session-close verdict, scoped to the
   issues this run actually worked.** This skill is the easiest place to get that

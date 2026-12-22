@@ -27,14 +27,15 @@ requirement.
    `$?` after a pipeline is the last stage's, not the build tool's.
 
 2. **Tests**: `vp test run` (directly, not `vp run test` — same cache
-   foot-gun); report file + test counts. Then **coverage of changes**: compare
+   foot-gun) and `vp run test:hooks`; report file + test counts. Then **coverage of changes**: compare
    `git diff --name-only "$(git merge-base origin/main HEAD)"` for `src/` vs
    `tests/`; changed `src/` logic with no corresponding test is a **fail** —
    add them before proceeding.
 
 3. **Working tree**: `git status` — commit any lint / doc fix this run made.
 
-4. **Docs consistency**: run `/check-docs` ONCE PER PR, at the FINAL sha.
+4. **Docs consistency**: run `/check-docs` ONCE PER PR, at the FINAL sha; commit
+   what it fixes.
 
 5. **Code review**
    - `git diff "$(git merge-base origin/main HEAD)"` — read the whole diff: is

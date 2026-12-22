@@ -44,7 +44,8 @@ the docs describe, so an early run only has to be repeated.
      `ignore` / `revert`) and flag in the source `HELP` string appears in README.md, and
      that README.md lists no flag the source no longer parses.
    - `src/revert/writers.ts` (`SDK_WRITERS`) → `docs/limitations.md`:
-     confirm the revertable / non-revertable claims match the actual map keys.
+     confirm the revertable / non-revertable claims. A type absent from the map can
+     still revert through Cloud Control; `src/revert/plan.ts` decides.
    - `src/read/**` → README.md "IAM permissions" and "How drift is judged",
      and `docs/limitations.md` (per-type read gaps).
    - New files / architecture changes → DESIGN.md.
@@ -60,7 +61,8 @@ the docs describe, so an early run only has to be repeated.
 5. **Report findings** as a checklist: each discrepancy with file + section + a
    suggested fix. If none found, confirm documentation is consistent.
 
-6. **Fix the issues** in the same PR.
+6. **Fix the issues** in the same PR. Ask the user only when the evidence does not
+   settle whether the doc or the code is right.
 
 ## Important
 

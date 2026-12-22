@@ -57,7 +57,8 @@ holding that section.
   premise-check findings. Hand it `MODE` / `LANE_TREE` / `MAIN_CHECKOUT`.
 - **Claim (4): the PARENT, never a subagent** — the claim is the lock, so it
   names the session accountable for the lane, and it names the branch / worktree
-  the dispatched lane will create (or, IN-PLACE, the one already checked out).
+  the dispatched lane will create (IN-PLACE: that new branch, in the tree already
+  here).
   The parent runs the competing-claim re-check right before dispatching.
 - **Lanes (5–8): one general-purpose subagent per claimed issue**, dispatched
   with the issue number(s), the posted claim, and the stage files to read at

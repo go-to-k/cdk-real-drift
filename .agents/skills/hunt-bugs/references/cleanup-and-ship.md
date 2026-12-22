@@ -21,11 +21,14 @@ Take it all the way to merged — do not leave a green PR hanging:
    (`--force` if it refuses on leftover build artifacts), then `git branch -D
    wt-<name>` if the branch lingers, and `git worktree prune`; confirm with
    `git worktree list`.
-   **A hunt launched IN-PLACE (§1) added none, so it removes none**: it must not
-   `git worktree remove` the tree it is running in — that deletes its own cwd — it
-   owes the BRANCH instead: `git switch <LAUNCH_BRANCH>` as-is (no pull, no rebase),
-   then `git branch -D` only the branch this hunt made. The tree belongs to whoever
-   created it; say so in the wrap.
+   **A hunt launched IN-PLACE (§1) added none, so it removes none**: `git worktree
+   remove` on the tree it runs in deletes its own cwd, and the tree belongs to whoever
+   created it; say so in the wrap. There the merge command can exit 1 after the merge
+   landed: read `gh pr view <#> --json state`, never re-run it. What it owes is the
+   BRANCH, restored as the hunt's LAST step, after any §9 PR has merged: with
+   `git status --porcelain` empty, run the IN-PLACE arm of `/work-issues`
+   `references/ship.md` §9 (it has the detached fallback), deleting every branch this
+   hunt made and only those.
 
 ### 9. Record what you learned
 
@@ -33,7 +36,8 @@ For any recurring surprise (a whole _class_ of latent bug, a verification gotcha
 methodology improvement), **encode the durable lesson into THIS skill's stage files**
 — a committed principle/gotcha survives across machines and sessions, while
 auto-memory is per-terminal and invisible to the next hunter. Fold it into the stage
-file where it fires, with the issue/PR number as evidence, and PR it; never into the
+file where it fires, with the issue/PR number as evidence, and PR it from a fresh branch off
+`origin/main`; never into the
 orchestrator `SKILL.md`. A finding about the TOOLING rather than about cdkrd goes to
 `docs/tooling-backlog.md`, not to an issue.
 

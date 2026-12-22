@@ -283,7 +283,7 @@ detail:
   `CDKRD_SWEEP_MIN_AGE_HOURS` (default 2h — a name-match can miss a live resource
   whose CFn physical name was truncated / hyphen-derived).
 - **Before every commit, and before opening or merging any PR — recommended, not
-  enforced**: run `/check` (typecheck / lint+format / build / unit tests) and
+  enforced**: run `/check` (typecheck / lint+format / build / unit + hook tests) and
   `/check-docs` (README / DESIGN / `docs/` consistency with src, ONCE per PR at
   the final sha); before a PR, run `/verify-pr`, whose checklist still applies
   in full — a PR whose live behaviour was never exercised is not ready, whatever
@@ -363,7 +363,7 @@ detail:
   stale local `main` leaves that gate INERT — basing on `origin/main` is what
   turns it ON (the `/work-issues` copy was corrected in
   go-to-k/cdk-real-drift#1847; every copy now agrees). Each lane
-  lands through its own PR, then `git worktree remove`; the main checkout is
+  lands through its own PR (NEVER a local `git merge`), then `git worktree remove`; the main checkout is
   reserved for `main` pulls and PR plumbing. **That recipe is the
   MAIN-CHECKOUT case and is wrong from anywhere else**
   (go-to-k/cdk-real-drift#1842): when the session is ALREADY inside a linked
