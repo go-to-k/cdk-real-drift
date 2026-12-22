@@ -34,8 +34,8 @@ requirement.
 
 3. **Working tree**: `git status` — commit any lint / doc fix this run made.
 
-4. **Docs consistency**: run `/check-docs` ONCE PER PR, at the FINAL sha; commit
-   what it fixes.
+4. **Docs consistency**: run `/check-docs` ONCE PER PR, at the FINAL sha. If it
+   fixes anything, commit, and that commit is the final sha: re-check step 3.
 
 5. **Code review**
    - `git diff "$(git merge-base origin/main HEAD)"` — read the whole diff: is

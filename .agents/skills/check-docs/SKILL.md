@@ -21,8 +21,9 @@ the docs describe, so an early run only has to be repeated.
    - `src/cli.ts` — the `HELP` text and command/flag surface, documented
      verbatim in README.md "Commands & options" and "Quick start".
    - `src/cli-args.ts` — flag parsing (flag names, defaults, exit codes).
-   - `src/revert/writers.ts` — `SDK_WRITERS` is the set of types cdkrd can
-     actually revert. `docs/limitations.md` makes claims about what is
+   - `src/revert/writers.ts` — `SDK_WRITERS` is the set of types reverted
+     through an SDK writer; `src/revert/plan.ts` sends the rest to Cloud Control or
+     marks them not revertable. `docs/limitations.md` makes claims about what is
      / is not revertable; a change to `SDK_WRITERS` keys can make a "not
      revertable" claim stale (or vice versa).
    - `src/read/router.ts` / `src/read/overrides.ts` — the CC-API vs
@@ -54,7 +55,8 @@ the docs describe, so an early run only has to be repeated.
 4. **Read the relevant doc sections** and compare with the actual code to find:
    - Stale flag names / removed flags still documented (or new flags
      undocumented).
-   - Stale "not revertable" (or "revertable") claims vs `SDK_WRITERS`.
+   - Stale "not revertable" (or "revertable") claims vs `SDK_WRITERS` and
+     `src/revert/plan.ts`.
    - Command lists in README.md that don't match `src/cli.ts`.
    - Outdated descriptions that no longer match the code.
 

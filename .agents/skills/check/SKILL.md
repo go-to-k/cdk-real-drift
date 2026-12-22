@@ -8,7 +8,8 @@ description: Run local quality checks (typecheck, lint, build, tests). Quick che
 Run all local quality checks to verify the current state quickly. This is the
 LOCAL half of the flow — it runs no real-AWS deploy/destroy — and mirrors the CI
 workflow (`.github/workflows/ci.yml`), which runs typecheck / lint+format /
-build / unit tests / hook suites on every PR.
+build / unit tests / hook suites on a PR to
+`main` and a push to `main`.
 
 ## Steps
 
