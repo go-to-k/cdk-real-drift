@@ -1,7 +1,3 @@
-// Apply RFC6902-ish add/remove ops (as produced by the revert plan) onto a copy
-// of a resource model, by JSON pointer. Used by the SDK writers to reconstruct
-// the DESIRED full property value before a whole-property SDK write (e.g. set the
-// full bucket policy), so sub-path drifts revert correctly too.
 import type { PatchOp } from './plan.js';
 
 function unescape(seg: string): string {

@@ -12,8 +12,8 @@
 // Lambda Hyperplane ENIs `in-use` for ~20-40 min after teardown, blocking subnet/SG/VPC
 // deletion (CFn DELETE_FAILED) — see issue #441. The KafkaBootstrapServers reorder needs
 // no VPC; the VPC_SUBNET/VPC_SECURITY_GROUP multi-element SourceAccessConfigurations
-// order-PRESERVED rule-out is documented observed-only in the noise.ts comment and is not
-// worth the teardown cost.
+// order was observed preserved in a live probe, so repeating that check here is not worth
+// the teardown cost.
 import { App, Stack } from "aws-cdk-lib";
 import { CfnFunction, CfnEventSourceMapping } from "aws-cdk-lib/aws-lambda";
 import { CfnRole } from "aws-cdk-lib/aws-iam";

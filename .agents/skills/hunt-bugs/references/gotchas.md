@@ -91,8 +91,8 @@
   whole-object pin can silently re-fold the off-flipped object — re-run the parent's
   off-flip test.
 - **A fold-table row is unproven until its own combination was deployed.** A row
-  MIRRORED from a sibling carries the sibling's constants (grep for rows whose comment
-  cites a DIFFERENT variant as evidence), and two tables proven per-axis are still
+  MIRRORED from a sibling carries the sibling's constants (check `git log -S`
+  for rows justified by a DIFFERENT variant), and two tables proven per-axis are still
   unproven per-COMBINATION — merge ORDER being itself a fold decision, so a value the
   protocol FORCES belongs in the protocol row and merges LAST.
 - **A sibling-map fold fix is THREE-legged**: gather builder + classify gate + corpus

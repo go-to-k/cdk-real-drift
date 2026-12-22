@@ -1,5 +1,5 @@
 // 2026-08-03 hunt case-insensitivity additions (the #1712 stored-lowercased family),
-// each backed by a live probe or carried-over owning evidence (see noise.ts comments):
+// each backed by a live probe or carried-over owning evidence:
 //   - ElastiCache CacheParameterGroupName consumers (CacheCluster / ReplicationGroup):
 //     raw CreateCacheParameterGroup stores `CdkrdHunt-Mixed-ECPG` as
 //     `cdkrdhunt-mixed-ecpg` (live-probed); the association echo returns the stored name.

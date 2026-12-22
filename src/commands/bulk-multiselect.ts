@@ -1,14 +1,5 @@
-// Interactive multi-select with BULK keys, shared by record + revert (R116).
-//
-// The high-level `@clack/prompts` multiselect only exposes `a` (toggle all) / `i`
-// (invert) for bulk selection, hidden behind a dim hint and easy to miss. Mirroring
-// `cdk-local`'s target picker, this builds on `@clack/core`'s low-level
-// `MultiSelectPrompt` so it can bind the keys users reach for first:
-//   space = toggle the cursor row · → = select all · ← = clear all · enter = confirm
-// `MultiSelectPrompt` ALSO maps Left/Right onto the cursor (as Up/Down) and that fires
-// before our handler, so after a bulk change we pin the cursor to the top for a stable
-// position. Selection lives in `this.value`, so the handlers set it directly — the same
-// mechanism the built-in `toggleAll` uses.
+// MultiSelectPrompt also moves the cursor on ←/→ before our handler, so pin it after a bulk
+// change.
 import { MultiSelectPrompt } from '@clack/core';
 import {
   isCancel,
@@ -23,20 +14,13 @@ import { style } from '../report/style.js';
 export interface BulkOption {
   value: string;
   label: string;
-  selected: boolean; // initial selection state (RESTORE pre-selected, REMOVE not, etc.)
+  selected: boolean;
 }
 
-/** The selected-value array after a bulk action — `all` selects every option, `none`
- *  clears it. Pure (no prompt state) so the →/← wiring is unit-testable without a TTY. */
 export function bulkSelectValues(options: { value: string }[], action: 'all' | 'none'): string[] {
   return action === 'all' ? options.map((o) => o.value) : [];
 }
 
-/** The key-hint line shown under the message (readable — style.note, not dim: it is
- *  meant to be read). Pure + exported for unit tests.
- *  `esc = cancel` is listed last (R130): Esc aborts the prompt — in check's interactive
- *  flow that returns to the action menu, in a standalone `record`/`ignore` it cancels
- *  the command; either way the selection is discarded, so `cancel` is accurate in both. */
 export function bulkSelectHint(): string {
   return 'space = toggle · → = all · ← = none · enter = confirm · esc = cancel';
 }
@@ -44,12 +28,8 @@ export function bulkSelectHint(): string {
 type Opt = { value: string; label: string };
 
 /**
- * One rendered row. The cursor row MUST be visually distinct or up/down navigation
- * looks dead (R116 regression: `S_CHECKBOX_ACTIVE` and `S_CHECKBOX_INACTIVE` are the
- * SAME glyph in clack — only colour told them apart — and a selected row always showed
- * the filled box regardless of focus, so the cursor was invisible). A leading `❯`
- * pointer marks the focused row even with NO_COLOR; with colour it is also cyan. Pure +
- * exported so the "focused row differs from the rest" invariant is unit-tested. R118.
+ * clack's active/inactive checkbox glyphs are identical, so the pointer marks focus without
+ * colour.
  */
 export function formatRow(label: string, state: { active: boolean; selected: boolean }): string {
   const pointer = state.active ? '❯' : ' ';
@@ -59,10 +39,6 @@ export function formatRow(label: string, state: { active: boolean; selected: boo
   return state.selected ? `${pointer} ${style.ok(box)} ${style.ok(label)}` : cell;
 }
 
-/**
- * Show the multi-select and return the picked values, or `undefined` on cancel
- * (Ctrl+C / Esc). `message` is the prompt header; the hint line is appended for you.
- */
 export async function bulkMultiselect(
   message: string,
   options: BulkOption[]

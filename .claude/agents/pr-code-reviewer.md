@@ -71,8 +71,9 @@ Read every changed file end-to-end. For each, ask:
    account / region, or send a redacted / hashed placeholder to AWS as if it
    were the real value.
 5. **Code smells**: dead code, inconsistent error handling (some throw, some
-   return undefined, some log-and-continue), magic numbers without comments,
-   comments that contradict the code.
+   return undefined, some log-and-continue), unexplained magic numbers,
+   comments that contradict the code or that AGENTS.md says not to write
+   (restating code, history, issue numbers, rationale essays).
 6. **Security**: a secret reaching a report, log, `--json` output or baseline
    file unredacted; an untrusted value passed to a shell or child process; a
    file path resolved outside where it belongs; terminal control characters

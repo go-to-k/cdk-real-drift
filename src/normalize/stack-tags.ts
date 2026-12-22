@@ -1,11 +1,3 @@
-// #683 — CloudFormation STACK-level tag helpers.
-
-// The set of Tag KEYS a resource DECLARES on its top-level `Tags` list (a `{Key,Value}[]`)
-// or inside a declared `TagSpecifications` wrapper (the EC2 create-time input shape —
-// `[{ResourceType, Tags: {Key,Value}[]}]`). Used to protect a declared tag key from the
-// stack-tag subtraction below: a key the resource itself declares is real intent and must
-// stay in the live model so the declared loop compares it (a value change on it still
-// surfaces).
 export const declaredTagKeys = (declared: unknown): ReadonlySet<string> => {
   const out = new Set<string>();
   const collect = (tags: unknown) => {
@@ -24,26 +16,8 @@ export const declaredTagKeys = (declared: unknown): ReadonlySet<string> => {
   return out;
 };
 
-// CloudFormation STACK-level tags (`cdk deploy --tags k=v`, `create-stack --tags`, StackSets,
-// Service Catalog) are propagated by CFN onto every taggable resource WITHOUT ever appearing in
-// the template. `stripAwsTagsDeep` only removes `aws:*` tags, so these propagated USER tags
-// surface on a clean deploy — a declared-tier tag FP on resources that declare Tags (their
-// declared list is a strict subset of the live list) and a first-run undeclared `Tags` FP on
-// resources that declare none. Subtract a propagated stack tag from the resource's top-level
-// live `Tags` list UNLESS the resource itself declares that key (declared → real intent,
-// compared normally). Only an EXACT {Key,Value} match to a stack tag is dropped, so a
-// resource-level tag that merely shares a key with a stack tag but has a different value is
-// preserved (and its divergence still surfaces). Scoped to the standard top-level `Tags` list
-// (where CFN propagates them) plus the EC2 `TagSpecifications` input-wrapper echo (below);
-// map-shaped / differently-named tag properties are out of scope (#862).
-//
-// TagSpecifications: some EC2 registry handlers (CapacityReservation) echo the create-time
-// `TagSpecifications` INPUT wrapper back on read, with the propagated stack tags inside each
-// spec's `Tags` — an undeclared first-run FP on every stack-tagged deploy (live,
-// zerocorpus-hunt 2026-07-21; the `aws:*` members are already stripped by stripAwsTagsDeep).
-// Apply the same per-tag subtraction inside each spec, drop a spec whose Tags empty, and drop
-// the wrapper itself when every spec empties. A genuinely out-of-band tag (no stack-tag match)
-// survives and still surfaces.
+// CFN propagates stack tags to resources (and EC2 TagSpecifications echoes): drop only exact
+// key+value matches on keys the resource doesn't declare.
 export const subtractPropagatedStackTags = (
   live: Record<string, unknown>,
   stackTags: Record<string, string>,
@@ -55,8 +29,8 @@ export const subtractPropagatedStackTags = (
     const key = (t as Record<string, unknown>).Key;
     const value = (t as Record<string, unknown>).Value;
     if (typeof key !== 'string') return true;
-    if (declaredKeys.has(key)) return true; // declared intent — keep it, compared normally
-    return !(key in stackTags && stackTags[key] === value); // drop the propagated stack tag
+    if (declaredKeys.has(key)) return true;
+    return !(key in stackTags && stackTags[key] === value);
   };
   let out = live;
   const tags = live.Tags;
