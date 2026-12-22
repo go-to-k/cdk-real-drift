@@ -565,13 +565,14 @@ describe('#2004 nested: applyBaseline stays linear on a large stack', () => {
     return { ms: best, out };
   };
 
-  it('doubling the stack and the schema at most ~doubles the time', () => {
+  // A 4x input separates linear (~4x time) from quadratic (~16x) with room for CI timer noise.
+  it('quadrupling the stack and the schema keeps the time roughly linear', () => {
     fastest(1); // warm up
     const one = fastest(1);
-    const two = fastest(2);
+    const four = fastest(4);
     expect(one.out.filter((f) => f.newSchemaProperty).length).toBe(500);
-    expect(two.out).toHaveLength(10_000 + 2000); // the recorded half is suppressed
-    expect(two.ms).toBeLessThan(2000);
-    expect(two.ms / one.ms).toBeLessThan(3);
+    expect(four.out).toHaveLength(20_000 + 4000); // the recorded half is suppressed
+    expect(four.ms).toBeLessThan(4000);
+    expect(four.ms / one.ms).toBeLessThan(8);
   });
 });
