@@ -16,15 +16,11 @@ export interface S3ObjectRef {
   versionId?: string | undefined;
 }
 
-// Fetch one S3 object and return its SHA-256 as base64 — the encoding Lambda reports
-// `CodeSha256` in for a zip package. Streams the body so a large package is never buffered.
 export type S3Sha256Fetcher = (ref: S3ObjectRef, region: string) => Promise<string>;
 
 const s3Clients = new Map<string, S3Client>();
 
 export const fetchS3Sha256Base64: S3Sha256Fetcher = async (ref, region) => {
-  // #1971: an SDK client memoizes the identity it first resolves, so a client reused across
-  // stacks would keep the FIRST stack's `--assume-role` session — key on the scope too.
   const key = `${credentialScopeKey()}|${region}`;
   let s3 = s3Clients.get(key);
   if (s3 === undefined) {
@@ -47,8 +43,6 @@ export const fetchS3Sha256Base64: S3Sha256Fetcher = async (ref, region) => {
 
 const FETCH_CONCURRENCY = 4;
 
-// The S3 object a Lambda function's declared `Code` deploys, or undefined for an inline
-// `ZipFile`, an `ImageUri`, or a bucket/key that did not resolve to a literal string.
 export function lambdaCodeS3Ref(
   declared: Record<string, unknown> | undefined
 ): S3ObjectRef | undefined {
@@ -60,12 +54,8 @@ export function lambdaCodeS3Ref(
   return { bucket: S3Bucket, key: S3Key, versionId: S3ObjectVersion };
 }
 
-// #1960: the expected hash for a content hash whose S3 object IS the live artifact, from the
-// LOCAL synthesized asset the deployed template's S3 key was built from (content-addressed
-// keys: a matching key means these exact bytes). Undefined when no local asset matches —
-// e.g. a pre-deploy synth of newer code, or a check run against a stale assembly. Known
-// limit: a CUSTOM `assetHash` is not content-addressed, so a local edit that keeps it reads
-// as an out-of-band change (the asset manifest does not record the hash type).
+// CDK asset keys are content-addressed, so a matching key means identical bytes (not so for a
+// custom assetHash).
 function localAssetHash(
   f: Finding,
   declared: Record<string, unknown> | undefined,
@@ -85,21 +75,10 @@ function localAssetHash(
 }
 
 export interface AnnotateDeployedSourceOptions {
-  localAssets?: LocalAssetHashes | undefined; // #1960: the stack's synthesized file assets
-  fetch?: S3Sha256Fetcher; // injectable for tests
+  localAssets?: LocalAssetHashes | undefined;
+  fetch?: S3Sha256Fetcher;
 }
 
-/**
- * #1958: stamp `deployedSourceHash` on each live content-hash finding whose recorded entry
- * the stale-source void (#1606) would drop — a legit code redeploy since record — so
- * `applyBaseline` can still catch an out-of-band swap made AFTER that redeploy instead of
- * reading CLEAN until the next `record`. Only the voided entries are fetched (an S3 read of
- * every function's package on every check would be the wrong cost). Fail-safe: any read
- * failure (no s3:GetObject on the asset bucket, a lifecycle-expired asset) or a non-S3 source
- * leaves the finding unstamped, which keeps today's void plus a coverage note. #1960: Glue
- * ScriptSha256 / TrustStore CaCertificatesBundleSha256 take their expected hash from the
- * local synthesized asset instead (no fetch).
- */
 export async function annotateDeployedSourceHashes(
   findings: Finding[],
   baseline: BaselineFile | undefined,
@@ -127,7 +106,6 @@ export async function annotateDeployedSourceHashes(
     const ref = lambdaCodeS3Ref(declared);
     if (ref !== undefined) jobs.push({ i, ref });
   });
-  // Bounded concurrency: every package download streams a whole zip.
   let next = 0;
   const worker = async (): Promise<void> => {
     while (next < jobs.length) {
@@ -135,7 +113,7 @@ export async function annotateDeployedSourceHashes(
       try {
         hashes.set(i, await fetch(ref, region));
       } catch {
-        // unverifiable — keep today's void (applyBaseline emits the coverage note)
+        // unverifiable: leave unstamped
       }
     }
   };

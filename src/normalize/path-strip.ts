@@ -1,6 +1,4 @@
-// Delete dotted property paths (with '*' wildcard for array elements / any key)
-// from an object IN PLACE. Used to strip schema readOnly/writeOnly paths at any
-// depth, e.g. "LifecycleConfiguration.Rules.*.Transition".
+// Deletes dotted paths IN PLACE; '*' matches any array element or key.
 export function deepStripPaths(obj: Record<string, unknown>, paths: readonly string[]): void {
   for (const p of paths) stripPath(obj, p.split('.'));
 }
@@ -18,7 +16,7 @@ function stripPath(node: unknown, segs: string[]): void {
       : [head];
   for (const k of keys) {
     if (rest.length === 0) {
-      if (!Array.isArray(node)) delete container[k]; // deleting array elements by index left as no-op (rare for a leaf '*')
+      if (!Array.isArray(node)) delete container[k];
     } else {
       stripPath(container[k], rest);
     }

@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// cdk-real-drift CLI entry. Dispatches: check | record | ignore | revert (+ help/version).
-// check/record/ignore never write to AWS (record writes only the baseline FILE; ignore
-// writes only .cdkrd/ignore.yaml); revert is the one AWS-mutating command.
 import { readFileSync } from 'node:fs';
 import { topLevelErrorMessage } from './aws-errors.js';
 import { flushAndExit } from './exit.js';
@@ -138,7 +135,6 @@ async function main(argv: string[]): Promise<number> {
     console.log(version());
     return 0;
   }
-  // `cdkrd <verb> --help` — unknown options now fail fast, so route help here
   if (rest.includes('--help') || rest.includes('-h')) {
     console.log(HELP);
     return 0;
@@ -153,10 +149,6 @@ async function main(argv: string[]): Promise<number> {
     case 'revert':
       return runRevert(rest);
     default:
-      // An unknown/mistyped command (and a flag-first `cdkrd --json` with no verb, which
-      // lands here as cmd === '--json') exits 2 before any verb could parse --json. Mirror
-      // the central .catch guard so --json still leaves stdout a single JSON.parse-able
-      // value (`[]`), never empty bytes. (#1063)
       console.error(`unknown command: ${cmd}\n`);
       console.error(HELP);
       if (argv.includes('--json')) console.log('[]');
@@ -164,8 +156,7 @@ async function main(argv: string[]): Promise<number> {
   }
 }
 
-// #950: rewrite the gather-phase spinner's hard exit(0) on Ctrl-C / ESC to 130 and give
-// the non-raw-mode phases real SIGINT/SIGTERM handlers. Install before anything runs.
+// Install before anything else runs.
 installInterruptGuard();
 
 const argv = process.argv.slice(2);
@@ -173,11 +164,7 @@ main(argv)
   .then((code) => flushAndExit(code))
   .catch((e: unknown) => {
     console.error(topLevelErrorMessage(e));
-    // A throw that escapes a verb BEFORE it could emit its JSON — e.g. parseCommonArgs
-    // rejecting a bad flag at the top of run*, or check's --pre-deploy second synth — must
-    // still leave --json stdout a single JSON.parse-able value (`[]`), never empty bytes.
-    // The caught loadConfig/resolveStacks paths return a code (they don't reach here), so
-    // this central guard and those per-verb emits are mutually exclusive. (#943, #989)
+    // Under --json, stdout must stay one JSON.parse-able value even on a throw.
     if (argv.includes('--json')) console.log('[]');
     return flushAndExit(2);
   });
