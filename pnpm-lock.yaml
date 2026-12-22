@@ -190,7 +190,7 @@ importers:
     dependencies:
       '@aws-cdk/cloud-assembly-api':
         specifier: ^3.0.0
-        version: 3.1.0(@aws-cdk/cloud-assembly-schema@56.2.0)
+        version: 3.1.1(@aws-cdk/cloud-assembly-schema@56.2.0)
       '@aws-cdk/toolkit-lib':
         specifier: ^1.46.0
         version: 1.48.1(@aws-cdk/cli-plugin-contract@2.182.2)
