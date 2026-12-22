@@ -1,12 +1,3 @@
-// CDK app for the cdk-real-drift ALB listener-rule false-positive test. A declared
-// AWS::ElasticLoadBalancingV2::ListenerRule with multiple conditions is a very
-// common routing pattern, but only the out-of-band `added`-tier path has been
-// exercised (elbv2-listenerrule-added). Its CC primaryIdentifier is the single
-// RuleArn (read directly, no adapter), so the interesting surface is the nested
-// Conditions array — each condition carries its own values array (PathPatternConfig,
-// HostHeaderConfig, HttpHeaderConfig) that AWS may return reordered or enriched with
-// the legacy `Values` mirror. A freshly deployed + recorded rule with NO out-of-band
-// change MUST report CLEAN.
 import { App, Stack } from "aws-cdk-lib";
 import { SubnetType, Vpc } from "aws-cdk-lib/aws-ec2";
 import {
@@ -35,7 +26,7 @@ const listener = alb.addListener("Listener", {
 new ApplicationListenerRule(stack, "Rule", {
   listener,
   priority: 10,
-  // AWS caps a rule at 5 condition values total (across all conditions).
+  // AWS caps a rule at 5 condition values total, across all conditions.
   conditions: [
     ListenerCondition.pathPatterns(["/api/*", "/v2/*"]),
     ListenerCondition.hostHeaders(["example.com", "www.example.com"]),

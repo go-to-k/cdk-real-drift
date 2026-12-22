@@ -12,16 +12,6 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 import { gatherFindings } from '../src/commands/gather.js';
 import { getSchemaInfoResult } from '../src/schema/schema-strip.js';
 
-// #1067: schema-strip DELIBERATELY does not cache a DescribeType FAILURE (#751), but gather's
-// per-run `schemas` map used to `schemas.set(resourceType, schema)` whatever came back —
-// INCLUDING a failure's EMPTY schema. That poisoned the per-run cache: every LATER resource of
-// the same type reused the degraded EMPTY (no readOnly strip → first-run noise; no writeOnly
-// readGap → false declared drift; and it broke revert — writeOnlyReincludeOps drops declared
-// write-only props, createOnly bars lost) even after the throttle cleared / the permission was
-// granted. The fix: getSchemaInfoResult signals `failed`, and gather only caches a SUCCESS.
-
-// A CloudFormationClient-like fake whose `.config.region()` resolves to `region` and whose
-// `.send()` is a scriptable mock — proves the `failed` signal without the AWS SDK machinery.
 function fakeClient(region: string, send: () => Promise<unknown>): CFNClientType {
   return {
     config: { region: () => Promise.resolve(region) },
@@ -41,24 +31,16 @@ describe('getSchemaInfoResult failure signal (#1067)', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const client = fakeClient(region, send as unknown as () => Promise<unknown>);
 
-    // Failure: EMPTY schema, and failed:true so a caller does not cache it.
     const failed = await getSchemaInfoResult(client, resourceType);
     expect(failed.failed).toBe(true);
     expect(failed.info.readOnly.has('A')).toBe(false);
 
-    // The failure was NOT cached (#751), so the next call re-fetches and succeeds.
     const ok = await getSchemaInfoResult(client, resourceType);
     expect(ok.failed).toBe(false);
     expect(ok.info.readOnly.has('A')).toBe(true);
   });
 });
 
-// A stack with TWO resources of the SAME type whose FIRST DescribeType fails and SECOND
-// succeeds. The live model carries a schema-readOnly attribute (`ReadOnlyAttr`) the template
-// never declares: with the real schema it is stripped (folded), with the EMPTY it surfaces as
-// `undeclared`. Before the fix, resource 1's EMPTY poisoned the per-run map → resource 2 reused
-// it (never re-fetched) → its ReadOnlyAttr false-surfaced as undeclared AND DescribeType ran
-// only ONCE. After the fix, resource 2 re-fetches the now-succeeding schema → clean.
 describe('gather does not cache a DescribeType failure in the per-run schemas map (#1067)', () => {
   it('re-fetches for a later resource of the same type after an earlier fetch failed', async () => {
     const ids = ['Q1', 'Q2'];
@@ -90,8 +72,6 @@ describe('gather does not cache a DescribeType failure in the per-run schemas ma
         },
       ],
     });
-    // FIRST DescribeType throws (denied/throttled); SECOND succeeds with a schema that marks
-    // the live-only `ReadOnlyAttr` readOnly (so it is stripped, not surfaced as undeclared).
     const okSchema = JSON.stringify({
       properties: { QueueName: { type: 'string' }, ReadOnlyAttr: { type: 'string' } },
       readOnlyProperties: ['/properties/ReadOnlyAttr'],
@@ -104,7 +84,6 @@ describe('gather does not cache a DescribeType failure in the per-run schemas ma
     vi.spyOn(console, 'error').mockImplementation(() => {});
 
     const cc = mockClient(CloudControlClient);
-    // Both queues read back the declared QueueName PLUS an undeclared, schema-readOnly attr.
     cc.on(GetResourceCommand).callsFake((input: { Identifier: string }) => {
       const id = String(input.Identifier).replace('-phys', '');
       return Promise.resolve({
@@ -117,14 +96,8 @@ describe('gather does not cache a DescribeType failure in the per-run schemas ma
 
     const { findings } = await gatherFindings('S', 'us-east-1');
 
-    // DescribeType was called TWICE — the failure for Q1 was NOT cached, so Q2 re-fetched.
-    // Before the fix the poisoned EMPTY short-circuited Q2 and this was 1.
     expect(describeType).toHaveBeenCalledTimes(2);
 
-    // Q1 saw the EMPTY (failed fetch). #858 degrades it to a `skipped` coverage finding
-    // instead of diffing against the unstripped model, so the readOnly attr does NOT
-    // false-surface as undeclared (before #858 it surfaced `undeclared` — the known-wrong
-    // un-schema'd diff this degrade replaces).
     expect(
       findings.some(
         (f) => f.logicalId === 'Q1' && f.tier === 'undeclared' && f.path === 'ReadOnlyAttr'
@@ -138,8 +111,6 @@ describe('gather does not cache a DescribeType failure in the per-run schemas ma
           f.note === 'schema unavailable (DescribeType failed) — coverage incomplete'
       )
     ).toBe(true);
-    // Q2 re-fetched the REAL schema → its readOnly attr IS stripped → no undeclared finding.
-    // Before the fix Q2 reused Q1's poisoned EMPTY and also false-surfaced ReadOnlyAttr.
     expect(
       findings.some(
         (f) => f.logicalId === 'Q2' && f.tier === 'undeclared' && f.path === 'ReadOnlyAttr'

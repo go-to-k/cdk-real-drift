@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# 2026-08-10 hunt: live-proof of never-exercised SDK writers/deleters.
-# deploy -> first check MUST be CLEAN (barest-pack FP probe) -> record ->
-# mutate all 10 targets out of band -> check MUST DETECT (exit 1) ->
-# revert --remove-unrecorded -> check MUST be CLEAN -> live values MUST be back.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
@@ -14,7 +10,6 @@ ACCT="$(aws sts get-caller-identity --query Account --output text)"
 
 cleanup() {
   echo "--- cleanup ($STACK) ---"
-  # the out-of-band grant blocks nothing, but revoke it if the run died mid-way
   if [ -n "${KEY_ID:-}" ]; then
     GID="$(aws kms list-grants --key-id "$KEY_ID" --region "$REGION" \
       --query "Grants[?Name=='cdkrd-0810w-grant'].GrantId" --output text 2>/dev/null || true)"
@@ -58,10 +53,7 @@ aws budgets update-budget --account-id "$ACCT" --new-budget \
   >/dev/null || fail "mutate budget"
 aws cloudwatch disable-alarm-actions --alarm-names cdkrd-0810w-composite --region "$REGION" \
   >/dev/null || fail "mutate composite alarm"
-# CognitoEvents leg RULED OUT live (2026-08-10): "Amazon Cognito Sync is no longer
-# accepting new customers" (NotAuthorizedException) — the SDK_PROP_WRITERS
-# CognitoEvents writer cannot be live-proven from a new account; the OOB mutation
-# itself is service-refused, so the drift is unreachable here too.
+# No CognitoEvents mutation: Cognito Sync refuses new customers (NotAuthorizedException).
 aws sesv2 update-configuration-set-event-destination --region "$REGION" \
   --configuration-set-name cdkrd-0810w-cs --event-destination-name cdkrd-0810w-dest \
   --event-destination '{"Enabled":true,"MatchingEventTypes":["SEND"],"CloudWatchDestination":{"DimensionConfigurations":[{"DimensionName":"ses-source","DimensionValueSource":"MESSAGE_TAG","DefaultDimensionValue":"none"}]}}' \
@@ -84,7 +76,6 @@ for needle in deregistration_delay "maxmemory-policy" "query-ttl-millis" BudgetL
   MatchingEventTypes "AWS::KMS::Grant" BearerTokenAuthenticationEnabled; do
   grep -q "$needle" "/tmp/cdkrd-$STACK.detect.out" || fail "missed detection: $needle"
 done
-# the Cloud Map Service description drift (declared tier)
 grep -Eq "Description" "/tmp/cdkrd-$STACK.detect.out" || fail "missed detection: cloudmap Description"
 
 echo "=== [$STACK] revert (all via SDK writers / deleters) ==="

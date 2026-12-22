@@ -1,15 +1,3 @@
-// CDK app for the cdk-real-drift ASG INLINE LifecycleHookSpecificationList FP test.
-// The existing autoscaling-lifecyclehook-rich fixture covers the STANDALONE
-// AWS::AutoScaling::LifecycleHook resource; the ASG's own inline
-// `LifecycleHookSpecificationList` (a SET of hooks the CFn schema marks
-// insertionOrder:false) was never probed. Its element key is `LifecycleHookName`,
-// which is NOT one of cdkrd's IDENTITY_FIELDS (Key/Id/AttributeName/IndexName/Name),
-// so a keyed canonicalizer cannot align a reorder. The two hooks are declared in
-// DELIBERATELY non-sorted order by name; if EC2 Auto Scaling echoes the list sorted
-// (the pattern its sibling MetricsCollection/NotificationConfigurations sets follow),
-// a positional compare false-flags every field of every shifted hook as declared
-// drift on a freshly recorded ASG. desiredCapacity 0 (no instances) so it is cheap.
-// A clean record -> check MUST be CLEAN.
 import { App, Stack } from "aws-cdk-lib";
 import {
   Vpc,
@@ -43,7 +31,7 @@ const asg = new AutoScalingGroup(stack, "Asg", {
 });
 
 const cfnAsg = asg.node.defaultChild as CfnAutoScalingGroup;
-// Two lifecycle hooks declared non-alphabetically by LifecycleHookName (zeta before alpha).
+// Declared non-alphabetically by LifecycleHookName on purpose (reorder probe).
 cfnAsg.lifecycleHookSpecificationList = [
   {
     lifecycleHookName: "zeta-terminate",

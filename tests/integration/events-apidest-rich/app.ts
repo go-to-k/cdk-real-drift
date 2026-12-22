@@ -1,10 +1,3 @@
-// CDK app for the cdk-real-drift events-apidest-rich false-positive integration test.
-// EventBridge API Destinations (AWS::Events::Connection + AWS::Events::ApiDestination)
-// are a common outbound-webhook integration. A Connection folds an AuthorizationType,
-// nested AuthParameters (API-key), and an AWS-created SecretArn / State into AWS's
-// model; an ApiDestination folds an InvocationRateLimitPerSecond default (300) that
-// the template never declares. A clean `record`->`check` is a strong false-positive
-// oracle for those undeclared, AWS-assigned values.
 import { App, Stack } from "aws-cdk-lib";
 import { CfnApiDestination, CfnConnection } from "aws-cdk-lib/aws-events";
 
@@ -34,7 +27,7 @@ new CfnApiDestination(stack, "ApiDestination", {
   connectionArn: connection.attrArn,
   invocationEndpoint: "https://example.com/webhook",
   httpMethod: "POST",
-  // InvocationRateLimitPerSecond deliberately NOT declared -> AWS defaults it to 300.
+  // Leave InvocationRateLimitPerSecond undeclared: the AWS default (300) is under test.
 });
 
 app.synth();

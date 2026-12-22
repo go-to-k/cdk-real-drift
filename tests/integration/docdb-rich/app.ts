@@ -1,10 +1,3 @@
-// CDK app for the cdk-real-drift docdb-rich false-positive + detect integration test.
-// Amazon DocumentDB (AWS::DocDB::DBCluster + ::DBInstance) is a Cloud Control read
-// gap — GetResource throws UnsupportedActionException for the whole DocDB family, so
-// before the DescribeDBClusters / DescribeDBInstances SDK overrides the cluster + its
-// props were `skipped` (invisible to drift detection). The cluster's BackupRetentionPeriod
-// is the declared MUTABLE detect/revert subject. A small isolated VPC (no NAT) keeps
-// the stack self-contained and cheap.
 import { App, Duration, RemovalPolicy, Stack } from "aws-cdk-lib";
 import { InstanceClass, InstanceSize, InstanceType, SubnetType, Vpc } from "aws-cdk-lib/aws-ec2";
 import { DatabaseCluster } from "aws-cdk-lib/aws-docdb";

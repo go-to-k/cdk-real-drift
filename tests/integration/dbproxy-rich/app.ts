@@ -1,13 +1,3 @@
-// CDK app for the cdk-real-drift dbproxy-rich integration test.
-// AWS::RDS::DBProxy is the standard connection-pooling front door for any
-// serverless-on-RDS / Aurora + Lambda workload, deployed daily, with NO golden-
-// corpus coverage yet (the RDS family covers DBCluster/DBInstance/param groups but
-// not the proxy). It is FULLY_MUTABLE with a single-segment CC primaryIdentifier
-// (DBProxyName), so it reads cleanly. A freshly recorded proxy MUST check CLEAN
-// (the false-positive half — Auth[] is an object array, EngineFamily a case-enum),
-// and `IdleClientTimeout` is a declared MUTABLE scalar (the false-negative target).
-// The proxy needs a secret + an assume-role + >=2 subnets in different AZs; no DB
-// instance/target is required, so the deploy is moderate (no stateful provisioning).
 import { App, Stack } from "aws-cdk-lib";
 import { SecurityGroup, SubnetType, Vpc } from "aws-cdk-lib/aws-ec2";
 import { Role, ServicePrincipal } from "aws-cdk-lib/aws-iam";
@@ -46,7 +36,6 @@ new CfnDBProxy(stack, "Proxy", {
   vpcSubnetIds: vpc.publicSubnets.map((s) => s.subnetId),
   vpcSecurityGroupIds: [sg.securityGroupId],
   requireTls: true,
-  // Declared MUTABLE scalar — the false-negative target (change out of band).
   idleClientTimeout: 1800,
   debugLogging: false,
 });

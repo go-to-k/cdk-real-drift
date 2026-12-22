@@ -1,22 +1,3 @@
-// CDK app for the cdk-real-drift false-positive ("noise") integration test (R87).
-//
-// Every resource here DECLARES properties whose live AWS form is textually
-// different from the template but semantically identical — exactly the cases the
-// normalize/ layer exists to subtract. If any normalizer regresses, the declared
-// value diverges from live and `check` reports a FALSE declared drift. The test
-// deploys this and asserts `check --fail` exits 0 (zero false positives), then
-// `record` + `check` stays CLEAN.
-//
-// Coverage (historical false-positive bugs in parentheses):
-//   - IAM inline policy with an `aws:SecureTransport` Condition key — must NOT be
-//     stripped as an `aws:*` tag (R69: stripping it turned every enforceSSL policy
-//     into false drift);
-//   - IAM policy Action as a multi-element array + a wildcard Resource — policy
-//     canonicalization (scalar/array unify, statement order);
-//   - a managed policy attached by name/ARN (name<->ARN collapse);
-//   - resource Tags — AWS adds `aws:cloudformation:*` managed tags and may reorder
-//     them; the declared set must still compare equal (aws:* strip + tag-list order);
-//   - S3 CorsConfiguration — an ordered array of rules whose elements must match.
 import { App, RemovalPolicy, Stack, Tags } from "aws-cdk-lib";
 import {
   Effect,
@@ -41,9 +22,7 @@ const role = new Role(stack, "NoiseRole", {
           effect: Effect.ALLOW,
           actions: ["s3:GetObject", "s3:PutObject", "s3:ListBucket"],
           resources: ["*"],
-          // R69 regression guard: this aws:* CONDITION key must survive the live
-          // read — it is NOT an aws:* tag. Stripping it would drop the condition
-          // from live and report a false declared drift on the whole policy.
+          // This aws:* condition key is intentional: it must not be stripped like an aws:* tag.
           conditions: { Bool: { "aws:SecureTransport": "true" } },
         }),
       ],

@@ -1,12 +1,3 @@
-// CDK app for the cdk-real-drift apigw-rest-rich false-positive integration test.
-// The existing apigw/restapi-* fixtures only exercise the `added` tier (out-of-band
-// child resources). This one stresses the property-RICH RestApi body a large fraction
-// of CDK users deploy: a REGIONAL endpoint configuration, binary media types, a
-// minimum compression size, two MOCK-integrated methods, and a deployed Stage with
-// X-Ray tracing + throttling MethodSettings. AWS folds the stage's MethodSettings
-// ("*/*") and the endpoint config into its own model with defaults — a clean
-// `record`->`check` is a strong false-positive oracle. MOCK integrations keep the
-// stack Lambda-free (fast, no /aws/lambda/* orphan log group).
 import { App, RemovalPolicy, Size, Stack } from "aws-cdk-lib";
 import {
   EndpointType,

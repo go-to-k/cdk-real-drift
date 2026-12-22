@@ -2,21 +2,17 @@ import { describe, expect, it } from 'vite-plus/test';
 import { FREE_FORM_MAP_PARENTS, TAG_PROPERTY_NAMES } from '../src/normalize/cc-api-strip.js';
 import { stripAwsTagsDeep } from '../src/normalize/noise.js';
 
-// #1300: primary/secondary tag property names from the CFn registry's
-// tagInformation.tagPropertyName metadata were missing from TAG_PROPERTY_NAMES,
-// causing (a) #862 first-run map-key FPs (aws:cloudformation:* keys surfacing) and
-// (b) #952 revert drops of live aws:* managed tags.
 describe('#1300 registry tag property names', () => {
   const NEW_NAMES = [
-    'TieringConfigurationTags', // AWS::Backup::TieringConfiguration (map)
-    'FrameworkTags', // AWS::Backup::Framework
-    'ReportPlanTags', // AWS::Backup::ReportPlan
-    'PipelineTags', // AWS::DataPipeline::Pipeline
-    'AccessPointTags', // AWS::EFS::AccessPoint
-    'BotAliasTags', // AWS::Lex::BotAlias
-    'HealthCheckTags', // AWS::Route53::HealthCheck
-    'TestBotAliasTags', // AWS::Lex::Bot secondary
-    'TestAliasTags', // AWS::Bedrock::Agent / Flow secondary (map)
+    'TieringConfigurationTags',
+    'FrameworkTags',
+    'ReportPlanTags',
+    'PipelineTags',
+    'AccessPointTags',
+    'BotAliasTags',
+    'HealthCheckTags',
+    'TestBotAliasTags',
+    'TestAliasTags',
   ];
 
   it('membership gate: every new name is in TAG_PROPERTY_NAMES (revert preservation + aws:* strip)', () => {

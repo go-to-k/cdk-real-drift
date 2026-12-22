@@ -1,7 +1,3 @@
-// CDK app for the cdk-real-drift VPC peering false-positive test. A
-// VPCPeeringConnection between two same-account same-region VPCs is a common
-// multi-VPC primitive. Cheap (no NAT/IGW). A freshly deployed + recorded peering
-// with NO out-of-band change MUST report CLEAN.
 import { App, Stack } from "aws-cdk-lib";
 import { CfnVPC, CfnVPCPeeringConnection } from "aws-cdk-lib/aws-ec2";
 

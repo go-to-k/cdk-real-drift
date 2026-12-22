@@ -1,9 +1,3 @@
-// CDK app for the cdk-real-drift scheduler-rich false-positive integration test.
-// EventBridge Scheduler (AWS::Scheduler::Schedule) is a common cron/rate replacement
-// for CloudWatch Events rules. A schedule folds a FlexibleTimeWindow, a Target
-// (Arn/RoleArn + defaulted RetryPolicy), and State into AWS's model — a clean
-// `record`->`check` is a strong false-positive oracle. The target is an SQS queue
-// (with a scheduler-assumable role) so the stack is self-contained.
 import { App, Stack } from "aws-cdk-lib";
 import { Role, ServicePrincipal } from "aws-cdk-lib/aws-iam";
 import { CfnSchedule } from "aws-cdk-lib/aws-scheduler";

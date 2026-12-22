@@ -1,10 +1,3 @@
-// CDK app for the cdk-real-drift MemoryDB false-positive test. MemoryDB (managed
-// Redis/Valkey) is a common cache backend. This exercises a single-node cluster in
-// an isolated VPC with TWO security groups declared in a deliberately non-sorted
-// order (SecurityGroupIds is a set AWS may echo reordered) and a partial
-// EngineVersion (a version-prefix FP probe: does CC echo "7.1" verbatim like
-// ElastiCache, or expand it?). A freshly deployed + recorded cluster with NO
-// out-of-band change MUST report CLEAN.
 import { App, RemovalPolicy, Stack } from "aws-cdk-lib";
 import { SecurityGroup, SubnetType, Vpc } from "aws-cdk-lib/aws-ec2";
 import { CfnCluster, CfnSubnetGroup } from "aws-cdk-lib/aws-memorydb";
@@ -36,7 +29,7 @@ const cluster = new CfnCluster(stack, "Cluster", {
   numReplicasPerShard: 0,
   tlsEnabled: true,
   subnetGroupName: subnetGroup.ref,
-  // declared deliberately non-sorted to expose a SecurityGroupIds set-reorder FP
+  // Deliberately non-sorted to expose a SecurityGroupIds set-reorder false positive.
   securityGroupIds: [sgB.securityGroupId, sgA.securityGroupId],
   snapshotRetentionLimit: 1,
 });

@@ -1,11 +1,3 @@
-// #835 — reverting an `added` AWS::SecretsManager::ResourcePolicy (an out-of-band
-// `put-resource-policy` on a secret with no declared ResourcePolicy, surfaced by the Secrets
-// Manager child enumerator) must route through the service's own DeleteResourcePolicy, NOT Cloud
-// Control DeleteResource: the ResourcePolicy CC primaryIdentifier is a service-generated `Id` an
-// out-of-band policy never produces, so a CC delete keyed on the secret ARN would fail. The SDK
-// deleter (SDK_DELETERS, the delete analog of SDK_WRITERS — the #1312/#1386/#1431 type-specific
-// SDK routing) detaches the policy with DeleteResourcePolicy; the finding carries the SECRET ARN
-// as its physicalId, which IS the DeleteResourcePolicy `SecretId` target.
 import { DeleteResourcePolicyCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
 import { mockClient } from 'aws-sdk-client-mock';
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';

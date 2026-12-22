@@ -1,7 +1,3 @@
-// CDK app for the cdk-real-drift egress-only internet gateway false-positive test.
-// An EgressOnlyInternetGateway is the IPv6 equivalent of a NAT gateway, common on
-// dual-stack VPCs. Cheap. A freshly deployed + recorded EOIGW with NO out-of-band
-// change MUST report CLEAN.
 import { App, Stack } from "aws-cdk-lib";
 import { CfnEgressOnlyInternetGateway, CfnVPC, CfnVPCCidrBlock } from "aws-cdk-lib/aws-ec2";
 

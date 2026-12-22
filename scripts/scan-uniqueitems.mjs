@@ -1,35 +1,3 @@
-// Enumerate the `uniqueItems: true` SCALAR arrays across CloudFormation resource schemas
-// that the schema does NOT also mark `insertionOrder: false` — the inventory of the
-// set-reorder false-positive class (see [[uniqueitems-reorder-fp-class]] / PR #541).
-//
-// WHY: a scalar array a service treats as an unordered SET reads back in a different order
-// than the template declared it, which a positional compare false-drifts. cdkrd folds this
-// two ways: (1) the SCHEMA-driven `unorderedScalarPaths` fold, which keys on
-// `insertionOrder: false` (src/schema/schema-strip.ts), and (2) the per-type
-// `UNORDERED_ARRAY_PROPS` allowlist (src/normalize/noise.ts) for sets the schema leaves
-// `insertionOrder: true`/absent but AWS still sorts. This script lists the arrays that fall
-// through gap (1) — `uniqueItems: true` WITHOUT `insertionOrder: false` — so each can be
-// triaged against gap (2).
-//
-// TRIAGE (the script cannot decide this — it needs the element VALUE shape, not the schema):
-//   - If the array's elements are AWS resource ids / ARNs (sg-*, subnet-*, arn:...), AZ
-//     names, or HTTP-method verbs, they are ALREADY folded order-insensitively by the
-//     GENERIC content-based canonicalizers (`isIdLike` / `isAvailabilityZone` /
-//     `HTTP_METHODS` in src/normalize/noise.ts) — NO per-type entry needed. Live-proven on
-//     RDS/Redshift VPCSecurityGroups (PR #550).
-//   - Only sets whose elements are NON-id-like strings — branch globs, file paths, plain
-//     names, or enum tokens the service sorts — need a manual `UNORDERED_ARRAY_PROPS` entry
-//     (this is why CodePipeline Git trigger filters `release/*` / `src/**` needed PR #541).
-// A `maxItems: 1` array can never reorder (Lambda ESM Topics/Queues) — reported but flagged.
-//
-// Usage:
-//   A) Bulk (preferred) — scan the whole public CFn schema set offline (no auth):
-//        curl -sS -o /tmp/cfnschema.zip \
-//          https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip
-//        mkdir -p /tmp/cfnschema && unzip -q /tmp/cfnschema.zip -d /tmp/cfnschema
-//        node scripts/scan-uniqueitems.mjs /tmp/cfnschema
-//   B) Ad hoc — specific types via `aws cloudformation describe-type` (needs creds):
-//        node scripts/scan-uniqueitems.mjs AWS::GuardDuty::Detector AWS::Events::Rule
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -46,7 +14,6 @@ if (args.length === 0) {
 const SCALAR = new Set(['string', 'integer', 'number', 'boolean']);
 const MAX_DEPTH = 40;
 
-// Resolve a `$ref` (local `#/definitions/Foo` only) against the schema, guarding cycles.
 function resolve(node, defs, seen) {
   if (node && typeof node === 'object' && typeof node.$ref === 'string') {
     const name = node.$ref.split('/').pop();
@@ -56,10 +23,8 @@ function resolve(node, defs, seen) {
   return node;
 }
 
-// Walk a schema, collecting scalar `uniqueItems` arrays that are not `insertionOrder:false`.
-// A per-schema node BUDGET bounds the walk: some schemas (Bedrock, WAFv2, ...) have
-// recursive `$ref` definitions that branch exponentially, so the depth cap alone is not
-// enough to guarantee termination.
+// The node budget is required: recursive `$ref`s branch exponentially, so the depth cap alone may
+// not terminate.
 function scan(schema) {
   const defs = schema.definitions ?? {};
   const hits = [];
@@ -91,7 +56,6 @@ function scan(schema) {
   return hits;
 }
 
-// Yield [typeName, schema] pairs from a directory of schema JSON or from describe-type.
 function* sources() {
   if (
     args.length === 1 &&

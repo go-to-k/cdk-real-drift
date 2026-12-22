@@ -1,11 +1,3 @@
-// CDK app for the cdk-real-drift ecs-ec2-service-min false-positive
-// integration test. BAREST-possible EC2-launch-type ECS Service
-// (DesiredCount=0, so no container instances are needed and nothing runs):
-// every corpus Service is Fargate/awsvpc, and the GENERATED_TOPLEVEL_PATHS
-// `Role` fold is explicitly commented as awsvpc/Fargate-only — an EC2+bridge
-// service materializes the service-linked Role (and scheduling defaults)
-// differently, never exercised live.
-// A first `check` (pre-record) must show ZERO [Potential Drift].
 import { App, Stack, Tags } from "aws-cdk-lib";
 import { CfnCluster, CfnService, CfnTaskDefinition } from "aws-cdk-lib/aws-ecs";
 

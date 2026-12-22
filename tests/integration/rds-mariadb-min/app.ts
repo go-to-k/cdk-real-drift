@@ -1,12 +1,3 @@
-// CDK app for the cdk-real-drift rds-mariadb-min false-positive integration test.
-// BAREST-possible non-Aurora provisioned DBInstance on the ONE engine with zero
-// corpus coverage: mariadb (#1477 proved the folds were Aurora/postgres/mysql/
-// sqlserver-derived; a variant you did not deploy is an unguarded gap). Declares
-// only what CFn requires — engine / class / storage / creds — so the MOST
-// properties ride the undeclared-default folds. Doubles as the round-3 revert-
-// convergence probe for the ModifyDBInstance omitted-property family
-// (BackupRetentionPeriod / CopyTagsToSnapshot).
-// A first `check` (pre-record) must show ZERO [Potential Drift].
 import { App, RemovalPolicy, SecretValue, Stack, Tags } from "aws-cdk-lib";
 import { InstanceClass, InstanceSize, InstanceType, SubnetType, Vpc } from "aws-cdk-lib/aws-ec2";
 import { Credentials, DatabaseInstance, DatabaseInstanceEngine, MariaDbEngineVersion } from "aws-cdk-lib/aws-rds";

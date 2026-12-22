@@ -1,16 +1,4 @@
 #!/usr/bin/env bash
-# cdk-real-drift array/policy MUTATION integration test (real AWS, R94).
-#
-# The highest-yield false-negative hunt: each property's normalizer sorts or
-# canonicalizes an array/policy (the class where the R88 bugs lived). Add an element
-# out of band and assert `check` DETECTS it — proving the normalization does not
-# OVER-suppress and silently hide a real change.
-#   - IAM inline policy: add an Action (policy canonicalization);
-#   - SecurityGroup: add an ingress rule (R88 object-array sort);
-#   - WAFv2 IPSet: add an address (R84 scalar-set).
-# A cleanup trap destroys even on failure.
-#
-# Usage:  cd tests/integration/mutation-arrays && npm install && bash verify.sh
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
@@ -44,17 +32,14 @@ IPSET="$(phys AWS::WAFv2::IPSet)";      [ -n "$IPSET" ] || fail "no ipset"
 IPSET_ID="$(echo "$IPSET" | awk -F'|' '{print $2}')"
 IPSET_NAME="$(echo "$IPSET" | awk -F'|' '{print $1}')"
 
-# IAM inline policy: add a second Action
 aws iam put-role-policy --role-name "$ROLE" --policy-name P \
   --policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject","s3:DeleteObject"],"Resource":"*"}]}' \
   || fail "mutate iam policy"
 
-# SecurityGroup: add an SSH ingress rule
 aws ec2 authorize-security-group-ingress --group-id "$SGID" \
   --ip-permissions 'IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=203.0.113.0/24,Description=ssh}]' \
   --region "$REGION" >/dev/null || fail "mutate sg"
 
-# WAFv2 IPSet: add a third address (needs the current lock token)
 LOCK="$(aws wafv2 get-ip-set --scope REGIONAL --name "$IPSET_NAME" --id "$IPSET_ID" --region "$REGION" --query 'LockToken' --output text)"
 [ -n "$LOCK" ] || fail "no ipset lock token"
 aws wafv2 update-ip-set --scope REGIONAL --name "$IPSET_NAME" --id "$IPSET_ID" --lock-token "$LOCK" \

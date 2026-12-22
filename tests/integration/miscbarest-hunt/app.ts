@@ -1,11 +1,3 @@
-// Barest-config bundle of cheap, fast, Cloud-Control-readable resource types
-// that have ZERO golden-corpus cases and ZERO fixtures, for the cdk-real-drift
-// first-run FP hunt: Rbin::Rule (whose CC primaryIdentifier is the ARN — if
-// the CFn physical id is the short rule id, the read may be silently skipped),
-// NetworkManager::GlobalNetwork (zero required props = maximal undeclared
-// surface), and ServiceCatalogAppRegistry::Application. Each is declared with
-// only what CFn requires so the first `check` (before `record`) exposes any
-// fold gaps.
 import { App, Stack, Tags } from "aws-cdk-lib";
 import { CfnGlobalNetwork } from "aws-cdk-lib/aws-networkmanager";
 import { CfnRule } from "aws-cdk-lib/aws-rbin";

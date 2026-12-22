@@ -1,18 +1,4 @@
 #!/usr/bin/env bash
-# cdk-real-drift `added` integ test for AppSync FUNCTIONS (extending the AppSync
-# CHILD_ENUMERATORS member to AWS::AppSync::FunctionConfiguration).
-#   deploy fixture (GraphQL API + one NONE data source + one declared function) -> record
-#   -> CLEAN (the declared function must NOT be flagged)
-#   -> create-function an undeclared function on the SAME api out of band -> check reports
-#      the function under [Potential Drift] and is NOT drift (exit 0) -> `record` snapshots it
-#      (proves CC GetResource on the FunctionArn) -> CLEAN
-#   -> add ANOTHER out-of-band function -> `revert --remove-unrecorded` DELETES it via
-#      Cloud Control DeleteResource -> check CLEAN -> destroy.
-# `cdk drift` / CFn drift detection miss this (template-only). A cleanup trap destroys the
-# stack even on failure; deleting the GraphQLApi cascades its functions (no orphans).
-#
-# Requires: AWS credentials, a bootstrapped account (CDKToolkit).
-# Usage:  cd tests/integration/appsync-function-added && npm install && bash verify.sh
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
@@ -23,10 +9,8 @@ CLI="node $ROOT/dist/cli.js"
 
 cleanup() {
   echo "--- cleanup ---"
-  # Delete the GraphQLApi FIRST: it cascades its data sources AND functions in one shot.
-  # CloudFormation otherwise tries to delete the DataSource while a Function still
-  # references it, leaving the stack DELETE_FAILED on AWS::AppSync::DataSource (which
-  # delstack cannot force-delete). Deleting the api up front removes that ordering trap.
+  # Delete the API first: CloudFormation can fail deleting a DataSource that a Function still
+  # references.
   if [ -n "${APIID:-}" ]; then
     aws appsync delete-graphql-api --api-id "$APIID" --region "$REGION" >/dev/null 2>&1 || true
   fi
@@ -37,7 +21,7 @@ trap cleanup EXIT
 
 fail() { echo "INTEG FAIL: $*"; exit 1; }
 
-# AppSync function names allow only [_A-Za-z0-9] (NO hyphens) -> use camelCase.
+# AppSync function names allow only [_A-Za-z0-9], no hyphens.
 inject_fn() { # $1 = function name -> creates a NONE-backed function on the api
   aws appsync create-function --api-id "$APIID" --name "$1" --data-source-name "$DS" \
     --runtime name=APPSYNC_JS,runtimeVersion=1.0.0 \
@@ -63,17 +47,14 @@ echo "=== check should be CLEAN (declared function NOT flagged) ==="
 $CLI check "$STACK" --region "$REGION" --fail
 [ $? -eq 0 ] || fail "expected CLEAN (exit 0) right after record"
 
-# The GraphQLApi physical id is the ApiId, possibly an ARN. `list-functions` wants the
-# bare api id; if the physical id is an ARN, take the trailing api-id segment.
+# The GraphQLApi physical id may be an ARN; AppSync APIs want the bare api id.
 APIPHYS="$(aws cloudformation describe-stack-resources --stack-name "$STACK" --region "$REGION" \
   --query "StackResources[?ResourceType=='AWS::AppSync::GraphQLApi'].PhysicalResourceId" --output text)"
 [ -n "$APIPHYS" ] || fail "could not resolve GraphQLApi physical id"
 APIID="$(echo "$APIPHYS" | awk -F/ '{print $NF}')"
-# Sanity: the bare api-id form must be accepted by list-functions.
 aws appsync list-functions --api-id "$APIID" --region "$REGION" >/dev/null 2>&1 || APIID="$APIPHYS"
 aws appsync list-functions --api-id "$APIID" --region "$REGION" >/dev/null || fail "list-functions rejected api id forms"
 
-# Resolve a data source name on the api to back the out-of-band functions.
 DS="$(aws appsync list-data-sources --api-id "$APIID" --region "$REGION" --query 'dataSources[0].name' --output text)"
 [ -n "$DS" ] && [ "$DS" != "None" ] || fail "could not resolve a data source name on the api"
 

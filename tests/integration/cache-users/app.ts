@@ -1,13 +1,4 @@
-// CDK app for the cdk-real-drift cache-users false-positive integration test.
-// Zero-corpus-coverage cache RBAC staples (no cluster — all four are free):
-// - AWS::ElastiCache::User x2 — AccessString is service-CANONICALIZED (AWS is
-//   known to expand/normalize Redis ACL strings, e.g. appending "-@all"), a
-//   predicted unguarded declared-FP class; one password user (writeOnly strip
-//   probe) + the mandatory "default" user.
-// - AWS::ElastiCache::UserGroup — UserIds declared NON-sorted (reader before
-//   default) as a set-like reorder probe.
-// - AWS::MemoryDB::User (IAM auth) + AWS::MemoryDB::ACL — same AccessString
-//   canonicalization probe on the MemoryDB side.
+// UserGroup UserIds are non-sorted on purpose (reorder probe); the "default" user is mandatory.
 import { App, Stack } from "aws-cdk-lib";
 import { CfnUser, CfnUserGroup } from "aws-cdk-lib/aws-elasticache";
 import { CfnACL, CfnUser as MemDbCfnUser } from "aws-cdk-lib/aws-memorydb";

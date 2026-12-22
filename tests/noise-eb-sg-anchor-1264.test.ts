@@ -1,12 +1,3 @@
-// #1264 — the EB SecurityGroups fold (#893) folded to `atDefault` when every
-// comma-separated element merely CONTAINED "awseb" (an UNANCHORED `/awseb/i` substring).
-// A user/attacker-controllable SG name that happens to contain "awseb"
-// (`my-awseb-backdoor`, a lone `awseb-backdoor`) then folded, hiding a rogue security
-// group. The fold must fire ONLY for EB's own anchored generated-group shapes:
-//   - `awseb-e-<envid>-stack-AWSEBSecurityGroup-<suffix>` (the `awseb-e-` env prefix);
-//   - a name carrying the exact `AWSEBSecurityGroup` / `AWSEBLoadBalancerSecurityGroup`
-//     CFn logical fragment, or the bare `AWSEB…SecurityGroup` logical id (Ref echo).
-// Anything else → `undeclared` (surfaces).
 import { describe, expect, it } from 'vite-plus/test';
 import { ebOptionSettingTier } from '../src/normalize/noise.js';
 

@@ -1,9 +1,3 @@
-// CDK app for the cdk-real-drift SQS false-positive integration test (R88).
-// Tricky declared property: RedrivePolicy — CDK declares it as an OBJECT (with an
-// intrinsic ref to the DLQ ARN), but SQS returns it as a JSON STRING (R75
-// object<->JSON-string equality). Plus numeric attributes (VisibilityTimeout, etc.)
-// and tags. The `policies` fixture covers the queue ACCESS policy; this covers the
-// queue ATTRIBUTES.
 import { App, Duration, Stack, Tags } from "aws-cdk-lib";
 import { Queue } from "aws-cdk-lib/aws-sqs";
 

@@ -1,13 +1,3 @@
-// CDK app for the cdk-real-drift vpc-attach-min false-positive integration
-// test. BAREST-possible configs of zero-coverage everyday VPC attachments
-// (all free while attached):
-// - AWS::EC2::InstanceConnectEndpoint: the modern private-subnet SSH path —
-//   only SubnetId declared (PreserveClientIp / SecurityGroupIds defaults echo).
-// - AWS::EC2::EIPAssociation: EIP attached to a bare ENI — AllocationId /
-//   NetworkInterfaceId echoes plus the association's AWS-assigned id.
-// - AWS::EC2::VPCCidrBlock (amazon-provided IPv6) + AWS::EC2::SubnetCidrBlock:
-//   dual-stack assignment branch never exercised (vpc fixtures are IPv4-only).
-// A first `check` (pre-record) must show ZERO [Potential Drift].
 import { App, Fn, Stack, Tags } from "aws-cdk-lib";
 import {
   CfnEIP,

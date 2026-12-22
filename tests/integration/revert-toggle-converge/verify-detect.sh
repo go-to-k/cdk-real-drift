@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
-# Detection + REVERT-CONVERGENCE test. For each undeclared, KNOWN_DEFAULTS-folded property
-# that is toggled only by a dedicated provider API, mutate it out of band, assert check
-# DETECTS, revert, then assert the LIVE value actually returned to the default. The live
-# assertion is the point: a revert that merely OMITS the property is a silent no-op (Cloud
-# Control reports SUCCESS yet the value persists) unless REVERT_SET_DEFAULT_PATHS writes the
-# default explicitly.
+# Assert the live value: a Cloud Control revert that omits a property reports SUCCESS but changes
+# nothing.
 set -uo pipefail
 export AWS_PAGER=""
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -31,7 +27,6 @@ echo "=== record clean baseline ==="
 $CLI record "$STACK" --region "$REGION" --yes >/dev/null 2>&1 || fail "record"
 $CLI check "$STACK" --region "$REGION" --fail >/dev/null 2>&1 || fail "expected CLEAN after record"
 
-# --- Events::Rule State ---
 echo "=== Events::Rule: disable out of band, detect, revert, assert re-ENABLED ==="
 aws events disable-rule --name "$RULE" --region "$REGION" || fail "disable-rule"
 $CLI check "$STACK" --region "$REGION" --fail >/dev/null 2>&1 && fail "check did NOT detect DISABLED rule (FN)"
@@ -40,10 +35,8 @@ RULE_STATE="$(aws events describe-rule --name "$RULE" --region "$REGION" --query
 echo "live Rule State after revert: $RULE_STATE (want ENABLED)"
 [ "$RULE_STATE" = "ENABLED" ] || fail "revert did NOT restore Rule State (still $RULE_STATE) — silent no-op"
 
-# --- Kinesis::Stream RetentionPeriodHours ---
 echo "=== Kinesis::Stream: increase retention out of band, detect, revert, assert back to 24 ==="
 aws kinesis increase-stream-retention-period --stream-name "$STREAM" --retention-period-hours 48 --region "$REGION" || fail "increase-retention"
-# Kinesis retention update settles quickly but poll until ACTIVE.
 for _ in 1 2 3 4 5 6; do
   st="$(aws kinesis describe-stream-summary --stream-name "$STREAM" --region "$REGION" --query StreamDescriptionSummary.StreamStatus --output text)"
   [ "$st" = "ACTIVE" ] && break; sleep 5

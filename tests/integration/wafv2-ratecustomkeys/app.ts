@@ -1,18 +1,3 @@
-// CDK app for the cdk-real-drift WAFv2 RuleGroup RateBasedStatement.CustomKeys
-// reorder false-positive test (issue #440).
-//
-// A rate-based rule's `CustomKeys` is a SET of discriminated-union aggregate-key
-// objects ({UriPath:{…}}, {Header:{…}}, {HTTPMethod:{}}, {Cookie:{…}},
-// {QueryArgument:{…}}) — the same single-discriminator, no-IDENTITY_FIELD shape
-// that produced confirmed reorder FPs for WAFv2 LoggingConfiguration RedactedFields
-// (#433) and Lambda ESM KafkaBootstrapServers (#437). If WAF echoes the set sorted
-// (by the discriminator key, not in template order) and `CustomKeys` is not folded
-// as an unordered nested object array, a positional diff false-flags every shifted
-// key as declared drift on a freshly deployed + recorded RuleGroup.
-//
-// The keys are declared in a deliberately NON-sorted discriminator order
-// (UriPath, Header, HTTPMethod, Cookie, QueryArgument) so any WAF-side
-// canonicalization shows up. A clean record -> check MUST be CLEAN.
 import { App, Stack } from "aws-cdk-lib";
 import { CfnRuleGroup } from "aws-cdk-lib/aws-wafv2";
 
@@ -44,8 +29,7 @@ new CfnRuleGroup(stack, "RuleGroup", {
         rateBasedStatement: {
           limit: 2000,
           aggregateKeyType: "CUSTOM_KEYS",
-          // Declared NON-sorted by discriminator key on purpose to expose any
-          // WAF-side reordering of the CustomKeys set.
+          // Deliberately non-sorted by discriminator key.
           customKeys: [
             { uriPath: { textTransformations: noneTransform } },
             { header: { name: "x-region", textTransformations: noneTransform } },

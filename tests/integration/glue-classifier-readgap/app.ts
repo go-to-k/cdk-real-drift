@@ -1,13 +1,3 @@
-// CDK app for the cdk-real-drift glue-classifier-readgap integration test.
-//
-// AWS::Glue::Classifier is a CC read gap: GetResource throws UnsupportedActionException,
-// so the classifier is silently `skipped` and any out-of-band change to it (a delimiter,
-// a grok pattern, a JSON path) is INVISIBLE — a false negative on a common Glue catalog
-// resource. The new SDK_OVERRIDES reader (Glue GetClassifier) closes it. This fixture
-// declares all three common classifier kinds (CSV / Grok / JSON) so the projection of each
-// one-of member is exercised, and doubles as the false-NEGATIVE half (a delimiter is a
-// declared MUTABLE property a console edit can change). Cheap: classifiers are standalone
-// account-level resources — no role, no crawler, no NAT.
 import { App, Stack } from "aws-cdk-lib";
 import { CfnClassifier } from "aws-cdk-lib/aws-glue";
 

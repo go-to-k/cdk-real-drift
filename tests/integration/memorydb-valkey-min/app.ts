@@ -1,10 +1,3 @@
-// CDK app for the cdk-real-drift memorydb-valkey-min false-positive
-// integration test. BAREST-possible VALKEY MemoryDB cluster — every MemoryDB
-// fold was live-confirmed on engine=redis only (corpus: redis 7.1); the valkey
-// branch (engine echo, valkey default parameter group name `default.valkey8`,
-// EngineVersion GA fill, ACL/TLS defaults) has never run live. SubnetGroup is
-// required by the API; NodeType/ACLName declared as the minimum viable config.
-// A first `check` (pre-record) must show ZERO [Potential Drift].
 import { App, Stack, Tags } from "aws-cdk-lib";
 import { SecurityGroup, SubnetType, Vpc } from "aws-cdk-lib/aws-ec2";
 import { CfnCluster, CfnSubnetGroup } from "aws-cdk-lib/aws-memorydb";

@@ -1,11 +1,4 @@
-// CDK app for the cdk-real-drift AWS Config ConfigRule governance test. A ConfigRule
-// is a governance control — an out-of-band weakening (a looser rotation age) is
-// exactly the drift cdkrd should catch. AWS rejects any ConfigRule unless a
-// ConfigurationRecorder is active, and the CFn-native recorder hits a well-known
-// create-stabilization deadlock (it waits to be "recording", which needs a delivery
-// channel ordered after it). So verify.sh provisions the recorder + delivery channel
-// via the SDK (no deadlock) and this stack carries ONLY the rule, giving cdkrd a
-// declared side to compare. A freshly deployed + recorded rule MUST report CLEAN.
+// verify.sh creates the recorder and channel via SDK: CFn-native creation can deadlock.
 import { App, Stack } from "aws-cdk-lib";
 import {
   ManagedRule,

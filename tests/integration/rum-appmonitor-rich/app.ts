@@ -1,14 +1,5 @@
-// CDK app for the cdk-real-drift CloudWatch RUM AppMonitor false-positive test.
-// RUM (real-user monitoring for web apps) is a common front-end observability
-// resource, and its AppMonitorConfiguration carries several SET-like lists that
-// AWS may echo in its own canonical order (Telemetries, ExcludedPages,
-// IncludedPages, FavoritePages). Those are declared deliberately NON-sorted so a
-// positional compare would false-drift them if RUM reorders. A freshly deployed +
-// recorded monitor with NO out-of-band change MUST report CLEAN.
-//
-// No IdentityPoolId / GuestRoleArn is set (data ingestion is not exercised), so no
-// Cognito identity pool is created — nothing to orphan. CwLogEnabled is left false
-// so RUM does not create a vended CloudWatch log group.
+// No IdentityPoolId/GuestRoleArn and CwLogEnabled off, so no identity pool or vended log group is
+// orphaned.
 import { App, Stack } from "aws-cdk-lib";
 import { CfnAppMonitor } from "aws-cdk-lib/aws-rum";
 
@@ -24,7 +15,7 @@ new CfnAppMonitor(stack, "Monitor", {
     allowCookies: true,
     enableXRay: false,
     sessionSampleRate: 1,
-    // Declared deliberately out of sorted order to expose a set-reorder FP.
+    // Deliberately unsorted to expose set reordering.
     telemetries: ["performance", "errors", "http"],
     excludedPages: [
       "https://example.com/zeta",

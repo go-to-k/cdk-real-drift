@@ -1,17 +1,5 @@
-// Revert-convergence probe (the #1571 class, batch 3): six KNOWN_DEFAULTS/atDefault-
-// folded, MUTABLE surfaces whose revert convergence has never been live-proven —
-// DynamoDB PointInTimeRecoverySpecification, S3 VersioningConfiguration, Logs
-// LogGroup RetentionInDays, ECR ImageScanningConfiguration.ScanOnPush, Events
-// EventBus LogConfig (fold added in #1596, detection+revert never live-proven),
-// Kinesis StreamModeDetails PROVISIONED->ON_DEMAND (the #1596 fold's mode-switch
-// detection + revert). Each is mutated out of band, must be DETECTED, then
-// `revert` must actually restore the LIVE value (some Cloud Control handlers
-// no-op an omitted property -> REVERT_SET_DEFAULT_PATHS candidates; the API
-// shape is not a predictor, only a live test answers).
-// Deliberately EXCLUDED (AWS-side rate limits make an in-run revert impossible,
-// not a cdkrd bug): DDB TimeToLiveSpecification (1 change/hour), EFS
-// ThroughputMode (1 change/24h).
-// A first `check` (pre-record) must show ZERO [Potential Drift].
+// DDB TTL (1 change/hour) and EFS ThroughputMode (1 per 24h) are excluded: AWS rate limits block
+// an in-run revert.
 import { App, RemovalPolicy, Stack, Tags } from "aws-cdk-lib";
 import { CfnTable } from "aws-cdk-lib/aws-dynamodb";
 import { CfnRepository } from "aws-cdk-lib/aws-ecr";

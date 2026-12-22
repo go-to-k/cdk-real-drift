@@ -1,20 +1,3 @@
-// #1277: an ignored DECLARED (or `added`) finding must NOT demote its resource's
-// snapshot completeness.
-//
-// #1210 (fix for #1078) made computeCompleteResources BLOCK/DEMOTE any resource with a
-// tier-`ignored` finding whose recordedKey is absent from the snapshot — so un-ignoring a
-// never-recorded UNDECLARED value lands at `unrecorded`, not false "appeared since record".
-//
-// But applyIgnores re-tags DECLARED (and `added`) findings to `ignored` too, discarding the
-// origin tier. A DECLARED path can NEVER be in `recorded` (record snapshots undeclared/added
-// only), so the completeness guard fired UNCONDITIONALLY for every ignored declared drift —
-// silently demoting the resource to not-snapshot-complete. A later out-of-band appearance on
-// that resource then read as `unrecorded` (excluded from --fail) instead of confirmed
-// "appeared since record" drift = an FN downgrade.
-//
-// The fix: applyIgnores stamps `ignoredFrom: <original tier>`; computeCompleteResources gates
-// its demotion on `ignoredFrom === 'undeclared'`. An ignored declared/added finding leaves
-// completeness untouched; the #1078 undeclared behavior is preserved.
 import { describe, expect, it } from 'vite-plus/test';
 import { computeCompleteResources, type RecordedEntry } from '../src/baseline/baseline-file.js';
 import { applyIgnores, type IgnoreScope } from '../src/config/config-file.js';
@@ -62,8 +45,6 @@ describe('applyIgnores stamps ignoredFrom provenance (#1277)', () => {
 
 describe('computeCompleteResources: ignored DECLARED finding leaves completeness untouched (#1277)', () => {
   it('marks the resource complete when a DECLARED finding is ignored (no false demotion)', () => {
-    // The bug: this ignored declared path is absent from `recorded` (record never snapshots
-    // declared values), so the pre-fix guard demoted Fn to incomplete -> returned [].
     const ignored = applyIgnores([declaredFinding()], scope, ignoreCfg('Fn.Timeout'));
     expect(computeCompleteResources(['Fn'], ignored, [], ['Fn'])).toEqual(['Fn']);
   });
@@ -83,8 +64,6 @@ describe('computeCompleteResources: #1078 UNDECLARED demotion preserved (#1277)'
   it('still DEMOTES for an ignored UNDECLARED value absent from the snapshot', () => {
     const ignored = applyIgnores([undeclaredFinding()], scope, ignoreCfg('Fn.Timeout'));
     expect(ignored[0]?.ignoredFrom).toBe('undeclared');
-    // The #1078 round-trip: a never-recorded ignored undeclared path keeps its resource
-    // incomplete, so un-ignoring lands the untouched value at `unrecorded`, not false drift.
     expect(computeCompleteResources(['Fn'], ignored, [], ['Fn'])).toEqual([]);
   });
 

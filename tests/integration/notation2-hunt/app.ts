@@ -1,13 +1,3 @@
-// CloudFormation-notation live probes (real AWS) — the intrinsic-resolver audit
-// found these user-common notations have unit tests but ZERO live end-to-end runs:
-// - Fn::Cidr (+ Fn::Select over Fn::GetAtt): the IPv4 tiling math has never been
-//   compared against a real subnet's live CidrBlock echo — a mis-tile is a declared
-//   FP on CidrBlock.
-// - Fn::GetAZs (+ Fn::Select): zero unit tests; must land in the unresolved tier
-//   (fail-closed), never a declared FP.
-// - {{resolve:ssm:...}} dynamic reference in a Lambda environment variable: the
-//   declared value must stay unresolved (no declared FP against the live resolved
-//   value), and no revert plan may ever write the literal token to AWS.
 import { App, Fn, Stack, Tags } from "aws-cdk-lib";
 import { CfnSubnet, CfnVPC } from "aws-cdk-lib/aws-ec2";
 import { ManagedPolicy, Role, ServicePrincipal } from "aws-cdk-lib/aws-iam";
@@ -23,8 +13,6 @@ const s = new Stack(app, "CdkrdHunt0717Notation2");
 
 const vpc = new CfnVPC(s, "Vpc", { cidrBlock: "10.61.0.0/16" });
 
-// CidrBlock = Fn::Select(i, Fn::Cidr(Fn::GetAtt Vpc.CidrBlock, 4, 8)) — the raw
-// token survives synth (attrCidrBlock is unresolvable locally).
 new CfnSubnet(s, "SubA", {
   vpcId: vpc.ref,
   cidrBlock: Fn.select(0, Fn.cidr(vpc.attrCidrBlock, 4, "8")),
@@ -36,7 +24,6 @@ new CfnSubnet(s, "SubB", {
   availabilityZone: Fn.select(1, Fn.getAzs()),
 });
 
-// {{resolve:ssm:...}} dynamic reference probe.
 const param = new CfnParameter(s, "Param", {
   type: "String",
   name: "cdkrd-hunt0717-notation-param",

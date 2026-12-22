@@ -1,13 +1,3 @@
-// CDK app for the cdk-real-drift Kinesis Data Firehose Processors-reorder
-// false-positive test. A DirectPut delivery stream to S3 with a
-// ProcessingConfiguration whose single Lambda Processor carries a Parameters
-// array ({ParameterName, ParameterValue}). ParameterName is NOT in cdkrd's
-// IDENTITY_FIELDS (Key/Id/AttributeName/IndexName/Name), and the array is nested
-// under ProcessingConfiguration.Processors, so if Firehose returns Parameters in
-// its own canonical order a positional diff would false-flag declared drift —
-// the nested-object-array-set reorder class. The Parameters are declared in
-// DELIBERATELY NON-canonical order (LambdaArn last) so a reorder, if Firehose
-// performs one, is revealed: a freshly deployed + recorded stream MUST be CLEAN.
 import { App, RemovalPolicy, Stack } from "aws-cdk-lib";
 import { Role, ServicePrincipal } from "aws-cdk-lib/aws-iam";
 import { CfnDeliveryStream } from "aws-cdk-lib/aws-kinesisfirehose";
@@ -27,9 +17,6 @@ const role = new Role(stack, "Role", {
 });
 bucket.grantReadWrite(role);
 
-// A transform Lambda for the Firehose processor. It never actually runs in this
-// test (no data is put), it only needs to EXIST so the stream's
-// ProcessingConfiguration references a real function ARN.
 const transform = new LambdaFn(stack, "Transform", {
   runtime: Runtime.NODEJS_20_X,
   handler: "index.handler",
@@ -54,9 +41,7 @@ new CfnDeliveryStream(stack, "Stream", {
       processors: [
         {
           type: "Lambda",
-          // Declared NON-canonical (LambdaArn last, then the numeric tuning
-          // params): if Firehose canonicalizes the Parameters set into a
-          // different order, a positional compare surfaces it.
+          // Keep Parameters in non-canonical order (LambdaArn last): reorder probe.
           parameters: [
             { parameterName: "RoleArn", parameterValue: role.roleArn },
             { parameterName: "BufferSizeInMBs", parameterValue: "1" },

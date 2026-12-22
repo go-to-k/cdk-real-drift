@@ -1,8 +1,3 @@
-// False-positive probe: Lambda provisioned concurrency (the first fixture to exercise
-// AWS::Lambda::Alias with ProvisionedConcurrencyConfig — a very common production
-// hardening measure with zero prior corpus/fixture coverage). The alias declares only
-// the concurrency; everything AWS materializes around it (routing config, PC state)
-// is the undeclared surface under probe.
 import { App, Duration, Stack, Tags } from 'aws-cdk-lib';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 

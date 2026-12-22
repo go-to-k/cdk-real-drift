@@ -1,13 +1,3 @@
-// cdk-real-drift Transit Gateway route-table read-gap test.
-// AWS::EC2::TransitGatewayRouteTableAssociation / ::TransitGatewayRoute /
-// ::TransitGatewayRouteTablePropagation all have a 2-segment COMPOSITE
-// primaryIdentifier (TransitGatewayRouteTableId + TransitGatewayAttachmentId, or
-// + DestinationCidrBlock) whose CFn physical id (Ref) is an opaque association/route
-// id — NOT the composite — so Cloud Control GetResource rejects it (ValidationException)
-// and the resource is silently `skipped` (read-gap). Both composite segments are
-// declared props, so an adapter can build the composite from the resolved declared Refs.
-// After the CC_IDENTIFIER_ADAPTERS fix the resources read, so a fresh deploy + record +
-// check is CLEAN with no skipped resources. A small VPC (no NAT) keeps it self-contained.
 import { App, Stack } from "aws-cdk-lib";
 import {
   CfnTransitGateway,
@@ -30,7 +20,7 @@ const vpc = new Vpc(stack, "Vpc", {
 });
 
 const tgw = new CfnTransitGateway(stack, "Tgw", {
-  // Disable the default association/propagation so our custom route table owns it.
+  // Disable default association/propagation so the custom route table owns them.
   defaultRouteTableAssociation: "disable",
   defaultRouteTablePropagation: "disable",
 });

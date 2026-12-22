@@ -1,13 +1,3 @@
-// False-positive probe (real AWS): barest L1 FARGATE service — the default
-// ECS mode, yet only the EC2 launch type has a barest fixture
-// (ecs-ec2-service-min); every Fargate fixture is a rich L2. A barest Fargate
-// service surfaces the Fargate-side default family: PlatformVersion,
-// DeploymentConfiguration (MaximumPercent/MinimumHealthyPercent + circuit
-// breaker), DeploymentController, AssignPublicIp=DISABLED, default
-// SecurityGroups echo, SchedulingStrategy, EnableECSManagedTags,
-// AvailabilityZoneRebalancing. DesiredCount is pinned to 0 so no task ever
-// starts (no image pull, no NAT/IGW needed, nothing bills) and CFn's
-// service-stability wait cannot hang.
 import { App, Stack, Tags } from "aws-cdk-lib";
 import { CfnSubnet, CfnVPC } from "aws-cdk-lib/aws-ec2";
 import { CfnCluster, CfnService, CfnTaskDefinition } from "aws-cdk-lib/aws-ecs";

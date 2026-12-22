@@ -2,14 +2,6 @@ import { describe, expect, it } from 'vite-plus/test';
 import { buildRevertPlan } from '../src/revert/plan.js';
 import type { Finding } from '../src/types.js';
 
-// #1312: an out-of-band `added` AWS::Route53::RecordSet is surfaced by the HostedZone child
-// enumerator. The type is NON_PROVISIONABLE per describe-type, so Cloud Control has NO
-// DeleteResource handler. #1312 / PR #1427 first reported it notRevertable up front (the honest
-// bar). #1431 then wired the real delete through a type-specific SDK deleter (Route53
-// `ChangeResourceRecordSets` Action DELETE, in SDK_DELETERS), so a type with an SDK deleter is
-// now EXEMPT from that bar — under --remove-unrecorded it builds a `delete`-kind item that
-// routes through the SDK deleter at apply (see route53-record-endorse-delete-1431.test.ts for
-// the deleter + record-endorse coverage).
 const addedFinding = (over: Partial<Finding>): Finding => ({
   tier: 'added',
   logicalId: 'RogueRecord',

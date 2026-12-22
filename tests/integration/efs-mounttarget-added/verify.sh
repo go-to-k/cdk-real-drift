@@ -1,19 +1,4 @@
 #!/usr/bin/env bash
-# cdk-real-drift `added` integ test for EFS (the SIXTEENTH CHILD_ENUMERATORS member).
-#   deploy fixture (VPC + 2 public subnets + EFS file system + SG + 1 declared mount
-#     target in subnet[0]) -> record -> CLEAN (the declared mount target is NOT flagged)
-#   -> create-mount-target an undeclared mount target in subnet[1] out of band -> check
-#      reports it under [Potential Drift] and is NOT drift (exit 0) -> `record` snapshots it
-#      (proves CC GetResource + normalize for AWS::EFS::MountTarget) -> CLEAN
-#   -> for revert: delete the recorded one, recreate a fresh out-of-band mount target in
-#      subnet[1] -> `revert --remove-unrecorded` DELETES it via Cloud Control
-#      DeleteResource -> check CLEAN -> destroy.
-# `cdk drift` / CFn drift detection miss this (template-only). A cleanup trap removes the
-# out-of-band mount targets off the file system FIRST (else they block the file system's
-# deletion -> the stack goes DELETE_FAILED) and then destroys the stack even on failure.
-#
-# Requires: AWS credentials, a bootstrapped account (CDKToolkit).
-# Usage:  cd tests/integration/efs-mounttarget-added && npm install && bash verify.sh
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
@@ -28,7 +13,6 @@ resolve_fs() {
     --output text 2>/dev/null
 }
 
-# Wait for a mount target to leave the deleting/creating states and disappear (deleted).
 wait_mt_gone() { # $1 = mount target id
   for _ in $(seq 1 30); do
     if ! aws efs describe-mount-targets --mount-target-id "$1" --region "$REGION" >/dev/null 2>&1; then
@@ -38,7 +22,6 @@ wait_mt_gone() { # $1 = mount target id
   done
 }
 
-# Poll a mount target until it reaches the `available` state.
 wait_mt_available() { # $1 = mount target id
   for _ in $(seq 1 30); do
     local state
@@ -52,12 +35,8 @@ wait_mt_available() { # $1 = mount target id
 
 cleanup() {
   echo "--- cleanup ---"
-  # An out-of-band mount target we recorded (but did not revert) lingers and BLOCKS the
-  # file system's deletion (CFn cannot delete a file system that still has mount targets)
-  # -> the stack goes DELETE_FAILED, and delstack only sees STACK members, not a
-  # stack-external mount target sitting on a member file system. So delete every mount
-  # target whose SubnetId != the declared subnet (subnet[0]) FIRST and wait for them to
-  # clear.
+  # Out-of-band mount targets block file system deletion and delstack cannot see them, so remove
+  # them first.
   local fs
   fs="$(resolve_fs)"
   if [ -n "$fs" ] && [ "$fs" != "None" ]; then
@@ -120,7 +99,6 @@ SG="$(aws cloudformation describe-stack-resources --stack-name "$STACK" --region
   --query "StackResources[?ResourceType=='AWS::EC2::SecurityGroup'].PhysicalResourceId" \
   --output text 2>/dev/null)"
 [ -n "$SG" ] && [ "$SG" != "None" ] || fail "could not resolve SecurityGroup id"
-# The declared mount target sits in subnet[0]; inject the out-of-band one into subnet[1].
 read -r SUBNET0 SUBNET1 <<<"$(aws ec2 describe-subnets --region "$REGION" \
   --filters "Name=tag:aws:cloudformation:stack-name,Values=$STACK" \
   --query 'sort_by(Subnets,&AvailabilityZone)[].SubnetId' --output text 2>/dev/null)"

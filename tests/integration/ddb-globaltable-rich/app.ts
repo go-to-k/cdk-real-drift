@@ -1,16 +1,3 @@
-// CDK app for the cdk-real-drift richly-configured DynamoDB *TableV2* (GlobalTable)
-// false-positive test. The existing `dynamodb` and `ddb-rich` fixtures cover the
-// classic `AWS::DynamoDB::Table`; this one exercises the modern, increasingly-
-// recommended `TableV2` construct, which synthesizes to a *different* resource type
-// (`AWS::DynamoDB::GlobalTable`) with a different live shape — a top-level
-// `Replicas[]` array where the table class, contributor insights, PITR, and tags
-// all live per-replica rather than on the table root. A single-region TableV2 (no
-// extra replicas) is the common case and still emits the GlobalTable type. It piles
-// on the production knobs that each add their own normalization edge: on-demand
-// billing, a DynamoDB Stream, STANDARD_INFREQUENT_ACCESS class, contributor
-// insights, point-in-time recovery, AWS-managed encryption, a TTL spec, a local
-// secondary index, and two GSIs (one KEYS_ONLY). A freshly deployed + recorded
-// table with NO out-of-band change MUST report CLEAN.
 import { App, RemovalPolicy, Stack, Tags } from "aws-cdk-lib";
 import {
   AttributeType,

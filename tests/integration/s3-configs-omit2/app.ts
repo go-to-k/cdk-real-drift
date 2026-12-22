@@ -1,7 +1,3 @@
-// Probe: which additional S3 sub-configs does Cloud Control OMIT when removed
-// (→ same OMITTED_WHEN_EMPTY false-negative as Cors/Lifecycle)? Self-contained
-// configs only (no extra resources): Website, OwnershipControls, Metrics,
-// IntelligentTiering, Analytics, InventoryConfigurations (skipped — needs dest).
 import { App, Stack } from "aws-cdk-lib";
 import { CfnBucket } from "aws-cdk-lib/aws-s3";
 

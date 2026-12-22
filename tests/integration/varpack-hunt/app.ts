@@ -1,24 +1,3 @@
-// CDK app for the cdk-real-drift varpack-hunt integration test (2026-08-03 hunt).
-// Barest deploys of eight genuinely-unexercised, ~$0 variants (offline audit
-// 2026-08-03) — each probes a first-run fold / read surface no fixture or corpus
-// case has ever exercised:
-//   - ECS TaskDefinition (FARGATE) WITH RuntimePlatform ARM64 + one WITHOUT
-//     (RuntimePlatform / EphemeralStorage first-run echoes; createOnly nested object)
-//   - SNS Subscription Protocol=email, never confirmed. DETERMINATION (2026-08-03):
-//     the feared literal "pending confirmation" physical id did NOT materialize —
-//     CloudFormation now mints a REAL subscription ARN for a pending email sub, the
-//     CC read succeeds, and the resource classifies clean (the inventory-side guard
-//     at child-enumerators.ts:1623 remains the only place the placeholder appears)
-//   - SSM Parameter Type=StringList (comma-joined Value round-trip)
-//   - EC2 LaunchTemplate with InstanceMarketOptions.MarketType=spot (barest —
-//     SpotOptions undeclared; service-fill probe)
-//   - Batch ComputeEnvironment Type=UNMANAGED (no ComputeResources at all)
-//   - Logs LogGroup LogGroupClass=DELIVERY (third class; STANDARD + IA covered)
-//   - Glue Job Command.Name=gluestreaming (mirrored, live-unproven fold-table row:
-//     noise.ts reasons about gluestreaming defaults from glueetl evidence only)
-//   - Firehose DeliveryStreamType=KinesisStreamAsSource (source-config echo; every
-//     existing Firehose case is DirectPut)
-// A first `check` (pre-record) must show ZERO [Potential Drift].
 import { App, RemovalPolicy, Stack, Tags } from "aws-cdk-lib";
 import { CfnComputeEnvironment } from "aws-cdk-lib/aws-batch";
 import { CfnTaskDefinition } from "aws-cdk-lib/aws-ecs";
@@ -36,7 +15,6 @@ const app = new App();
 Tags.of(app).add("cdkrd:ephemeral", "1");
 const stack = new Stack(app, "CdkrdHunt0803VarPack");
 
-// ── ECS TaskDefinition: ARM64 declared + sibling with RuntimePlatform undeclared ──
 const containerDefs = [
   { name: "app", image: "public.ecr.aws/docker/library/busybox:latest", essential: true },
 ];
@@ -58,7 +36,6 @@ new CfnTaskDefinition(stack, "BareTaskDef", {
   containerDefinitions: containerDefs,
 });
 
-// ── SNS email subscription that will never be confirmed ────────────────────
 const topic = new Topic(stack, "HuntTopic", { topicName: "cdkrd-hunt-varpack-0803" });
 new CfnSubscription(stack, "EmailSub", {
   topicArn: topic.topicArn,
@@ -66,14 +43,12 @@ new CfnSubscription(stack, "EmailSub", {
   endpoint: "cdkrd-test@example.com",
 });
 
-// ── SSM StringList parameter ────────────────────────────────────────────────
 new CfnParameter(stack, "ListParam", {
   name: "cdkrd-hunt-varpack-0803-list",
   type: "StringList",
   value: "alpha,beta,gamma",
 });
 
-// ── Spot launch template (SpotOptions undeclared) ──────────────────────────
 new CfnLaunchTemplate(stack, "SpotLt", {
   launchTemplateName: "cdkrd-hunt-varpack-0803-lt",
   launchTemplateData: {
@@ -82,10 +57,7 @@ new CfnLaunchTemplate(stack, "SpotLt", {
   },
 });
 
-// ── UNMANAGED Batch compute environment ────────────────────────────────────
-// Create-time axis finding: an UNMANAGED CE REJECTS a missing ServiceRole
-// ("ServiceRole is required") — the MANAGED variant's service-linked-role
-// fallback does not apply to UNMANAGED.
+// An UNMANAGED compute environment requires ServiceRole; there is no service-linked-role fallback.
 const batchRole = new Role(stack, "BatchServiceRole", {
   assumedBy: new ServicePrincipal("batch.amazonaws.com"),
   managedPolicies: [ManagedPolicy.fromAwsManagedPolicyName("service-role/AWSBatchServiceRole")],
@@ -96,13 +68,11 @@ new CfnComputeEnvironment(stack, "UnmanagedCe", {
   serviceRole: batchRole.roleArn,
 });
 
-// ── DELIVERY-class log group ────────────────────────────────────────────────
 new CfnLogGroup(stack, "DeliveryLg", {
   logGroupName: "cdkrd-hunt-varpack-0803-delivery",
   logGroupClass: "DELIVERY",
 });
 
-// ── gluestreaming job (definition only — never run) ────────────────────────
 const glueRole = new Role(stack, "GlueRole", {
   assumedBy: new ServicePrincipal("glue.amazonaws.com"),
 });
@@ -115,7 +85,6 @@ new CfnJob(stack, "StreamingJob", {
   },
 });
 
-// ── Firehose KinesisStreamAsSource (zero ingest) ───────────────────────────
 const srcStream = new CfnStream(stack, "SrcStream", {
   name: "cdkrd-hunt-varpack-0803-src",
   shardCount: 1,
@@ -124,8 +93,8 @@ const destBucket = new Bucket(stack, "FirehoseDest", {
   bucketName: "cdkrd-hunt-varpack-0803-x9z7q",
   removalPolicy: RemovalPolicy.DESTROY,
 });
-// Firehose VALIDATES role permissions at create — inline policies (part of the
-// role create) avoid the grant()-attachment race (variants3-hunt lesson).
+// Firehose validates role permissions at create; inline policies avoid the grant() attachment
+// race.
 const fhRole = new Role(stack, "FirehoseRole", {
   assumedBy: new ServicePrincipal("firehose.amazonaws.com"),
   inlinePolicies: {

@@ -1,15 +1,3 @@
-// CDK app for the cdk-real-drift richly-configured Glue job false-positive test.
-// Glue jobs are a daily driver for every data / ETL team, yet existing coverage is
-// only the harvest snapshot corpus — never a deploy-verified FP integ. The headline
-// hunting ground here is DefaultArguments: a FREE-FORM string->string map (arbitrary
-// user keys like "--enable-metrics", "--job-bookmark-option") — exactly the
-// free-form-map class where cdkrd has historically re-serialized / reordered values
-// and produced false positives. It also exercises Command (nested {Name,
-// ScriptLocation, PythonVersion}), ExecutionProperty (MaxConcurrentRuns), a Role
-// intrinsic ref, GlueVersion / WorkerType / NumberOfWorkers / Timeout / MaxRetries
-// scalars, and Tags. A freshly deployed + recorded job with NO out-of-band change
-// MUST report CLEAN — most importantly the DefaultArguments map must round-trip
-// verbatim.
 import { App, RemovalPolicy, Stack } from "aws-cdk-lib";
 import { CfnJob } from "aws-cdk-lib/aws-glue";
 import { Role, ServicePrincipal, ManagedPolicy } from "aws-cdk-lib/aws-iam";
@@ -45,7 +33,6 @@ new CfnJob(stack, "Job", {
     scriptLocation: scripts.s3UrlForObject("scripts/etl.py"),
   },
   executionProperty: { maxConcurrentRuns: 1 },
-  // Free-form string->string map with arbitrary user keys: the FP hunting ground.
   defaultArguments: {
     "--job-language": "python",
     "--enable-metrics": "true",

@@ -1,16 +1,4 @@
 #!/usr/bin/env bash
-# cdk-real-drift `added` integ test for AppSync (the SIXTH CHILD_ENUMERATORS member).
-#   deploy fixture (GraphQL API + one declared NONE data source) -> record -> CLEAN
-#   -> create-data-source an undeclared data source on the SAME api out of band -> check
-#      reports the data source under [Potential Drift] and is NOT drift (exit 0) -> `record`
-#      snapshots it (proves CC GetResource + normalize for AWS::AppSync::DataSource) -> CLEAN
-#   -> add ANOTHER out-of-band data source -> `revert --remove-unrecorded` DELETES it via
-#      Cloud Control DeleteResource -> check CLEAN -> destroy.
-# `cdk drift` / CFn drift detection miss this (template-only). A cleanup trap destroys the
-# stack even on failure; deleting the GraphQLApi cascades its data sources (no orphans).
-#
-# Requires: AWS credentials, a bootstrapped account (CDKToolkit).
-# Usage:  cd tests/integration/appsync-datasource-added && npm install && bash verify.sh
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
@@ -21,8 +9,6 @@ CLI="node $ROOT/dist/cli.js"
 
 cleanup() {
   echo "--- cleanup ---"
-  # Deleting the GraphQLApi cascades its data sources, so delstack (which deletes the
-  # stack and its members) suffices — no stack-external sweep needed.
   delstack cdk -a cdk.out -r "$REGION" -f -y >/dev/null 2>&1 || npx cdk destroy -f "$STACK" >/dev/null 2>&1 || true
   rm -rf .cdkrd cdk.out
 }
@@ -30,7 +16,7 @@ trap cleanup EXIT
 
 fail() { echo "INTEG FAIL: $*"; exit 1; }
 
-# AppSync data source names allow only [_A-Za-z0-9] (NO hyphens) -> use underscores.
+# AppSync data source names allow only [_A-Za-z0-9], no hyphens.
 inject_ds() { # $1 = data source name -> creates a NONE data source on the api
   aws appsync create-data-source --api-id "$APIID" --name "$1" --type NONE --region "$REGION" \
     >/dev/null || fail "create-data-source $1"
@@ -49,13 +35,11 @@ echo "=== check should be CLEAN ==="
 $CLI check "$STACK" --region "$REGION" --fail
 [ $? -eq 0 ] || fail "expected CLEAN (exit 0) right after record"
 
-# The GraphQLApi physical id is the ApiId, possibly an ARN. `list-data-sources` wants the
-# bare api id; if the physical id is an ARN, take the trailing api-id segment.
+# The GraphQLApi physical id may be an ARN; AppSync APIs want the bare api id.
 APIPHYS="$(aws cloudformation describe-stack-resources --stack-name "$STACK" --region "$REGION" \
   --query "StackResources[?ResourceType=='AWS::AppSync::GraphQLApi'].PhysicalResourceId" --output text)"
 [ -n "$APIPHYS" ] || fail "could not resolve GraphQLApi physical id"
 APIID="$(echo "$APIPHYS" | awk -F/ '{print $NF}')"
-# Sanity: the bare api-id form must be accepted by list-data-sources.
 aws appsync list-data-sources --api-id "$APIID" --region "$REGION" >/dev/null 2>&1 || APIID="$APIPHYS"
 aws appsync list-data-sources --api-id "$APIID" --region "$REGION" >/dev/null || fail "list-data-sources rejected api id forms"
 

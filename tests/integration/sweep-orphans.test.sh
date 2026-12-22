@@ -1,19 +1,10 @@
 #!/usr/bin/env bash
-# Smoke test for sweep-orphans.sh — runs the DRY-RUN sweep against a MOCK `aws` CLI
-# (canned list/describe output on PATH) and asserts the safety-critical behaviors:
-#   1. case-INSENSITIVE active-stack protection (a lowercased RDS name is recognized
-#      as backed by its mixed-case stack → SKIP, never a false orphan → never deleted)
-#   2. IAM roles are swept (the class that leaked before) — an orphan role is found
-#   3. the generic tag net reports an any-type tagged resource (no false SWEEP CLEAN)
-# Run: bash tests/integration/sweep-orphans.test.sh
 
 set -euo pipefail
 
 SWEEP="$(cd "$(dirname "$0")" && pwd)/sweep-orphans.sh"
 PASS=0
 FAIL=0
-# assert <name> <haystack> <regex> — grep inside `if` is a condition context, so a
-# no-match does not trip `set -e`.
 assert() {
   if printf '%s' "$2" | grep -qE "$3"; then PASS=$((PASS + 1)); echo "ok   - $1"; else FAIL=$((FAIL + 1)); echo "FAIL - $1"; fi
 }
@@ -22,7 +13,6 @@ refute() {
 }
 
 tmp=$(mktemp -d)
-# --- mock aws: dispatch on "<service> <op>", emit canned --output text ---
 cat > "$tmp/aws" <<'MOCK'
 #!/usr/bin/env bash
 svc="$1"; op="${2:-}"
@@ -39,10 +29,7 @@ esac
 MOCK
 chmod +x "$tmp/aws"
 
-# The sweep exits 1 when it reports unresolved orphans (keeps verify RED) — expected
-# here (the tagged resource), so tolerate it; we assert on the OUTPUT. MIN_AGE_HOURS=0
-# turns the age guard off for these (they test the name/IAM/tag logic; the age guard
-# has its own test below).
+# MIN_AGE_HOURS=0 disables the age guard so these cases exercise the name, IAM and tag logic.
 out="$(PATH="$tmp:$PATH" AWS_REGION=us-east-1 CDKRD_SWEEP_MIN_AGE_HOURS=0 bash "$SWEEP" 2>&1 || true)"
 
 assert "case-insensitive active-stack protection (lowercased RDS backed by mixed-case stack -> SKIP)" "$out" "SKIP \(active-stack member\): RDS-instance cdkrd717verify-writer-abc123"
@@ -50,7 +37,6 @@ assert "IAM role orphan is found (the leaked class)" "$out" "ORPHAN \(dry-run\):
 assert "generic tag net reports an any-type tagged orphan (no false SWEEP CLEAN)" "$out" "ORPHAN \(needs manual delete.*arn:aws:sqs:.*CdkrdGoneQueue"
 assert "summary counts the 2 orphans (IAM + tagged), RDS protected" "$out" "2 orphan\(s\) found"
 
-# negative: with NO token-matching resources, sweep is CLEAN
 cat > "$tmp/aws" <<'MOCK'
 #!/usr/bin/env bash
 case "$1/${2:-}" in cloudformation/list-stacks) echo "SomeUnrelatedStack" ;; *) : ;; esac
@@ -59,8 +45,6 @@ chmod +x "$tmp/aws"
 clean_out="$(PATH="$tmp:$PATH" AWS_REGION=us-east-1 bash "$SWEEP" 2>&1)"
 assert "SWEEP CLEAN when nothing token-matches" "$clean_out" "SWEEP CLEAN"
 
-# age guard: a RECENT, name-UNBACKED role (the ImageBuilder truncation/hyphen case that
-# name-substring misses) must be PROTECTED as too-young, never swept. Dynamic recent ts.
 RECENT="$(date -u -v-1M +%Y-%m-%dT%H:%M:%S 2>/dev/null || date -u -d '1 minute ago' +%Y-%m-%dT%H:%M:%S 2>/dev/null)"
 cat > "$tmp/aws" <<MOCK
 #!/usr/bin/env bash
@@ -75,9 +59,6 @@ age_out="$(PATH="$tmp:$PATH" AWS_REGION=us-east-1 bash "$SWEEP" 2>&1 || true)"
 assert "age guard PROTECTS a recent name-unbacked role (ImageBuilder truncation case)" "$age_out" "SKIP \(younger than.*IAM-role CdkRealDriftIntegImageBuilderRi-BuilderRole-abc"
 refute "the protected recent role is NOT reported as an orphan" "$age_out" "ORPHAN.*CdkRealDriftIntegImageBuilderRi-BuilderRole-abc"
 
-# layer 1 (authoritative membership): a name-UNBACKED, OLD role (age guard off) is still
-# PROTECTED because list-stack-resources reports it as a member of the active stack —
-# the truncation case the name-substring guard alone would delete.
 cat > "$tmp/aws" <<'MOCK'
 #!/usr/bin/env bash
 case "$1/${2:-}" in
@@ -92,9 +73,6 @@ mem_out="$(PATH="$tmp:$PATH" AWS_REGION=us-east-1 CDKRD_SWEEP_MIN_AGE_HOURS=0 ba
 assert "layer 1 membership PROTECTS a truncated-name member even when OLD + name-unbacked" "$mem_out" "SKIP \(active-stack member.*IAM-role CdkRealDriftIntegImageBuilderRi-BuilderRole-abc"
 refute "the member role is NOT reported as an orphan" "$mem_out" "ORPHAN.*IAM-role CdkRealDriftIntegImageBuilderRi-BuilderRole-abc"
 
-# #1463: a just-deleted EBS volume lingering in the RGT tag index (InvalidVolume.NotFound on a
-# direct probe) must fold to the RGT-lag SKIP, never a hard ORPHAN that deadlocks the gate —
-# mirroring the vpc-endpoint / instance resource_gone arms.
 cat > "$tmp/aws" <<'MOCK'
 #!/usr/bin/env bash
 case "$1/${2:-}" in
@@ -110,8 +88,6 @@ assert "#1463 a NotFound EBS volume folds to the RGT-lag SKIP (not ORPHAN)" "$go
 refute "#1463 the deleted volume is NOT reported as an orphan" "$gone_out" "ORPHAN.*volume/vol-0deadbeef00000000"
 assert "#1463 sweep is CLEAN once the phantom volume is folded" "$gone_out" "SWEEP CLEAN"
 
-# #1463 fail-safe: a volume that STILL EXISTS (DescribeVolumes succeeds) is a REAL orphan and must
-# stay RED — resource_gone folds ONLY a definitive InvalidVolume.NotFound, never a live volume.
 cat > "$tmp/aws" <<'MOCK'
 #!/usr/bin/env bash
 case "$1/${2:-}" in
@@ -126,9 +102,6 @@ live_out="$(PATH="$tmp:$PATH" AWS_REGION=us-east-1 bash "$SWEEP" 2>&1 || true)"
 assert "#1463 fail-safe: an EXISTING volume stays a hard ORPHAN (never folded)" "$live_out" "ORPHAN.*volume/vol-0liveaaaa00000000"
 refute "#1463 fail-safe: an existing volume is NOT folded to the RGT-lag SKIP" "$live_out" "already-deleted resource.*volume/vol-0liveaaaa00000000"
 
-# 2026-07-12 hunt phantom set: subnet NotFound (RGT lag), ECS task-definition / service
-# INACTIVE (kept visible by design), KMS key PendingDeletion (self-resolving debris that
-# otherwise deadlocks the gate for the whole deletion window) — all fold to SKIP.
 cat > "$tmp/aws" <<'MOCK'
 #!/usr/bin/env bash
 case "$1/${2:-}" in
@@ -154,8 +127,6 @@ assert "an INACTIVE service folds to SKIP" "$gone2_out" "SKIP \(tagged mapping f
 assert "a PendingDeletion KMS key folds to SKIP" "$gone2_out" "SKIP \(tagged mapping for an already-deleted resource.*key/00000000-dead-beef-0000-000000000000"
 assert "sweep is CLEAN once the phantom set is folded" "$gone2_out" "SWEEP CLEAN"
 
-# fail-safe twins: a live subnet / ACTIVE task definition / ACTIVE service / Enabled key
-# all stay hard ORPHANs.
 cat > "$tmp/aws" <<'MOCK'
 #!/usr/bin/env bash
 case "$1/${2:-}" in

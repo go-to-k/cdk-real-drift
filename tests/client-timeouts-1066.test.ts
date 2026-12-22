@@ -9,14 +9,8 @@ import {
   resetProxyConfig,
 } from '../src/read/client-config.js';
 
-// #1066 — no cdkrd AWS client configured any timeout, so a stalled TCP connect or a
-// connected-but-silent server hung check/record/revert FOREVER. CLIENT_TIMEOUTS carries the
-// connection + per-request timeouts applied to every client (READ clients via READ_RETRY,
-// revert WRITE clients spread directly).
-//
-// Since #1841 `requestHandler` is a getter (proxied runs get a per-client NodeHttpHandler);
-// this suite asserts the UNPROXIED contract, so it pins the environment to unproxied
-// rather than inheriting whatever the developer's shell exports.
+// Clear proxy variables: under a proxy the `requestHandler` getter returns a per-client handler
+// instead of the shared one.
 describe('#1066 CLIENT_TIMEOUTS config (unproxied)', () => {
   const saved: Record<string, string | undefined> = {};
   beforeEach(() => {
@@ -36,12 +30,9 @@ describe('#1066 CLIENT_TIMEOUTS config (unproxied)', () => {
   });
 
   it('hands every client the shared option bag with connectionTimeout and requestTimeout', () => {
-    // unproxied, the getter returns the SAME shared bag as before #1841 — byte-identical
-    // client config for every existing user
     expect(CLIENT_TIMEOUTS.requestHandler).toBe(CLIENT_REQUEST_HANDLER);
     expect(CLIENT_REQUEST_HANDLER.connectionTimeout).toBeGreaterThan(0);
     expect(CLIENT_REQUEST_HANDLER.requestTimeout).toBeGreaterThan(0);
-    // without this the requestTimeout only WARNS and the request keeps hanging
     expect(CLIENT_REQUEST_HANDLER.throwOnRequestTimeout).toBe(true);
   });
 
@@ -52,9 +43,6 @@ describe('#1066 CLIENT_TIMEOUTS config (unproxied)', () => {
   });
 });
 
-// End-to-end: a TCP server that ACCEPTS the connection but never sends an HTTP response
-// (the "connected but silent" hang). With requestTimeout the client aborts; WITHOUT the
-// fix the send would hang until the process is killed.
 describe('#1066 a silent server no longer hangs forever (requestTimeout aborts)', () => {
   let server: Server;
   let port = 0;
@@ -62,7 +50,7 @@ describe('#1066 a silent server no longer hangs forever (requestTimeout aborts)'
 
   beforeAll(async () => {
     server = createServer((sock) => {
-      sockets.push(sock); // hold the socket open, never write a response
+      sockets.push(sock);
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const addr = server.address();
@@ -78,9 +66,7 @@ describe('#1066 a silent server no longer hangs forever (requestTimeout aborts)'
       region: 'us-east-1',
       endpoint: `http://127.0.0.1:${port}`,
       credentials: { accessKeyId: 'x', secretAccessKey: 'x' },
-      maxAttempts: 1, // no retries — isolate a single attempt's timeout
-      // same shape as CLIENT_TIMEOUTS (throwOnRequestTimeout makes the timeout ABORT, not
-      // just warn) with short values so the test is fast
+      maxAttempts: 1,
       requestHandler: { connectionTimeout: 500, requestTimeout: 500, throwOnRequestTimeout: true },
     });
     const started = Date.now();
@@ -88,7 +74,6 @@ describe('#1066 a silent server no longer hangs forever (requestTimeout aborts)'
       c.send(new GetResourceCommand({ TypeName: 'AWS::SNS::Topic', Identifier: 'x' }))
     ).rejects.toThrow();
     const elapsed = Date.now() - started;
-    // aborted by the timeout (~500ms), NOT hanging — comfortably under a few seconds
     expect(elapsed).toBeLessThan(5_000);
     c.destroy();
   });

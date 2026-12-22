@@ -1,10 +1,3 @@
-// CDK app for the cdk-real-drift ecs-revision FN integration test. ECS Service is
-// read NATIVELY via Cloud Control (composite id ServiceArn|Cluster); TaskDefinition
-// is read via CC at the declared revision. The audit flagged a possible FN: when a
-// TaskDefinition is updated out of band a NEW revision is created and the service is
-// repointed to it. This fixture exists to PROVE whether cdkrd catches the Service's
-// TaskDefinition pointer change (family:1 -> family:2) as declared drift. A minimal
-// VPC + Fargate service (desiredCount 0 so no tasks actually run / bill).
 import { App, Stack } from "aws-cdk-lib";
 import { SubnetType, Vpc } from "aws-cdk-lib/aws-ec2";
 import {

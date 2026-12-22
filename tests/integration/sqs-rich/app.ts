@@ -1,10 +1,3 @@
-// CDK app for the cdk-real-drift SQS false-positive test. The basic sqs fixture
-// covers a plain queue; this exercises the common "production queue" knobs at
-// once: SSE-SQS managed encryption (SqsManagedSseEnabled), a dead-letter queue
-// with a RedrivePolicy (a JSON-string attribute), long polling, and explicit
-// visibility/retention/delay — attributes SQS returns as a flat string bag that
-// must normalize without an FP. A freshly deployed + recorded queue with NO
-// out-of-band change MUST report CLEAN.
 import { App, Duration, Stack } from "aws-cdk-lib";
 import { Queue, QueueEncryption } from "aws-cdk-lib/aws-sqs";
 

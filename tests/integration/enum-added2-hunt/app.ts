@@ -1,18 +1,3 @@
-// CDK app for the cdk-real-drift enum-added2-hunt integration test (2026-08-03 hunt).
-// Live end-to-end proof of the five NEWEST child enumerators (#1720 / #1721), which
-// landed with unit tests only — no fixture, no corpus, no added-direction live run:
-//   - AWS::SSM::MaintenanceWindow        -> MaintenanceWindowTarget / MaintenanceWindowTask
-//   - AWS::CodeDeploy::Application       -> DeploymentGroup
-//   - AWS::ElasticBeanstalk::Application -> ApplicationVersion / ConfigurationTemplate
-//   - AWS::ApplicationAutoScaling::ScalableTarget -> ScalingPolicy
-//   - AWS::GuardDuty::Detector           -> Filter (separate stack: a detector is an
-//     account singleton, so its create can fail independently of the rest)
-// Each parent carries one DECLARED child where cheap, so the "declared children are
-// NOT flagged" half runs too (#1722's adjacent-FP lesson). The CodeDeploy deployment
-// group deliberately leaves DeploymentStyle / DeploymentConfigName UNDECLARED — the
-// first check probes the #1723 folds live, and verify.sh then OOB-mutates
-// DeploymentConfigName to probe detection + revert convergence of that fold.
-// A first `check` (pre-record) must show ZERO [Potential Drift].
 import { App, RemovalPolicy, Stack, Tags } from "aws-cdk-lib";
 import { CfnScalableTarget, CfnScalingPolicy } from "aws-cdk-lib/aws-applicationautoscaling";
 import { CfnApplication as CfnCodeDeployApplication, CfnDeploymentGroup } from "aws-cdk-lib/aws-codedeploy";
@@ -33,15 +18,13 @@ import {
 const app = new App();
 Tags.of(app).add("cdkrd:ephemeral", "1");
 
-// Solution stack names rot as platforms retire; verify.sh resolves the current
-// Docker/AL2023 one at run time and threads it in via `-c ss=...`.
+// Solution stack names retire over time; verify.sh passes a current one via `-c ss=...`.
 const solutionStack =
   (app.node.tryGetContext("ss") as string | undefined) ??
   "64bit Amazon Linux 2023 v4.13.3 running Docker";
 
 const stack = new Stack(app, "CdkrdHunt0803EnumAdded");
 
-// ── SSM MaintenanceWindow + declared Target + declared Task ────────────────
 const window = new CfnMaintenanceWindow(stack, "Window", {
   name: "cdkrd-hunt-mw-0803",
   allowUnassociatedTargets: false,
@@ -64,7 +47,6 @@ new CfnMaintenanceWindowTask(stack, "Task", {
   maxErrors: "1",
 });
 
-// ── CodeDeploy Application + declared barest DeploymentGroup ────────────────
 const cdApp = new CfnCodeDeployApplication(stack, "CdApp", {
   applicationName: "cdkrd-hunt-cd-0803",
   computePlatform: "Server",
@@ -73,15 +55,13 @@ const cdRole = new Role(stack, "CdServiceRole", {
   assumedBy: new ServicePrincipal("codedeploy.amazonaws.com"),
   managedPolicies: [ManagedPolicy.fromAwsManagedPolicyName("service-role/AWSCodeDeployRole")],
 });
-// Barest Server deployment group: DeploymentStyle / DeploymentConfigName stay
-// undeclared (the #1723 fold surface + the OOB mutate/revert probe target).
+// Leave DeploymentStyle and DeploymentConfigName undeclared: their AWS defaults are under test.
 new CfnDeploymentGroup(stack, "CdGroup", {
   applicationName: cdApp.ref,
   deploymentGroupName: "cdkrd-hunt-dg-0803",
   serviceRoleArn: cdRole.roleArn,
 });
 
-// ── Elastic Beanstalk Application + declared ConfigurationTemplate ─────────
 const ebApp = new CfnEbApplication(stack, "EbApp", {
   applicationName: "cdkrd-hunt-eb-0803",
 });
@@ -98,15 +78,12 @@ const ebTemplate = new CfnConfigurationTemplate(stack, "EbTemplate", {
 });
 ebTemplate.addDependency(ebApp);
 
-// Bundle bucket for the OOB create-application-version probe (verify.sh uploads a
-// dummy zip here). DESTROY, no autoDeleteObjects (its custom resource is always
-// skipped=1 and breaks the zero-skip assert; delstack force-deletes non-empty).
+// No autoDeleteObjects: its custom resource is always skipped, which breaks the zero-skip assert.
 new Bucket(stack, "EbBundleBucket", {
   bucketName: "cdkrd-hunt-ebbundle-0803-x9z7q",
   removalPolicy: RemovalPolicy.DESTROY,
 });
 
-// ── DynamoDB provisioned table + ScalableTarget + declared ScalingPolicy ───
 const ddbTable = new Table(stack, "HuntTable", {
   partitionKey: { name: "pk", type: AttributeType.STRING },
   billingMode: BillingMode.PROVISIONED,
@@ -134,9 +111,8 @@ new CfnScalingPolicy(stack, "ScalePolicy", {
     targetValue: 70,
   },
 });
-// Second, POLICY-LESS target: the OOB put-scaling-policy probe lands here. DynamoDB
-// dimensions allow only ONE TargetTracking policy per metric spec and reject
-// CustomizedMetricSpecification outright, so the OOB policy needs its own dimension.
+// Keep this target policy-less: DynamoDB allows one TargetTracking policy per metric, and the
+// out-of-band probe adds its own here.
 new CfnScalableTarget(stack, "WriteScaleTarget", {
   serviceNamespace: "dynamodb",
   resourceId: `table/${ddbTable.tableName}`,
@@ -146,7 +122,6 @@ new CfnScalableTarget(stack, "WriteScaleTarget", {
   roleArn: scalingRole.roleArn,
 });
 
-// ── GuardDuty Detector + declared Filter (own stack — account singleton) ───
 const gdStack = new Stack(app, "CdkrdHunt0803GdEnum");
 const detector = new CfnDetector(gdStack, "HuntDetector", { enable: true });
 new CfnFilter(gdStack, "HuntFilter", {

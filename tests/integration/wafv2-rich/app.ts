@@ -1,9 +1,3 @@
-// CDK app for the cdk-real-drift WAFv2 WebACL false-positive test. A regional
-// WebACL is a daily-deployed protection for ALB/API Gateway/AppSync. It packs the
-// FP-prone surfaces: a managed rule group statement (AWS managed rules), a
-// rate-based rule, per-rule + top-level VisibilityConfig, and a defaultAction —
-// nested structures WAFv2 default-fills and re-serializes server-side. A freshly
-// deployed + recorded WebACL with NO out-of-band change MUST report CLEAN.
 import { App, Stack } from "aws-cdk-lib";
 import { CfnWebACL } from "aws-cdk-lib/aws-wafv2";
 
@@ -19,13 +13,8 @@ new CfnWebACL(stack, "WebAcl", {
     cloudWatchMetricsEnabled: true,
     metricName: "cdkrdWebAcl",
   },
-  // Rules are declared in REVERSE Name order (RateLimit before AWSCommon) AND with
-  // priorities matching the array order, NOT the Name order — so the live WebACL's rule
-  // order ([RateLimit, AWSCommon], however AWS returns it) differs from cdkrd's canonical
-  // Name-sorted order ([AWSCommon, RateLimit]). This exercises the revert index-alignment
-  // fix: a per-rule drift finding is indexed in the SORTED space, so the SDK writer must
-  // canonicalize the live model before applying the patch or it lands on the WRONG rule
-  // (see verify-detect-ruleorder.sh).
+  // Array order and priorities deliberately differ from Name order, to exercise revert index
+  // alignment.
   rules: [
     {
       name: "RateLimit",

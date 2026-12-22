@@ -1,10 +1,3 @@
-// Unexercised-adapter probe (real AWS): AWS::ElasticBeanstalk::ApplicationVersion
-// has a CC_IDENTIFIER_ADAPTERS entry (compositeWith ApplicationName) with zero
-// corpus and zero fixture coverage — the composite `ApplicationName|Id` read
-// path has never run against a live resource. Deploy the barest Application +
-// ApplicationVersion (S3 source bundle via a CDK asset; no Environment — that
-// is the slow/expensive part) and assert the first check is CLEAN with zero
-// skipped reads.
 import { App, Stack, Tags } from "aws-cdk-lib";
 import { CfnApplication, CfnApplicationVersion } from "aws-cdk-lib/aws-elasticbeanstalk";
 import { Asset } from "aws-cdk-lib/aws-s3-assets";

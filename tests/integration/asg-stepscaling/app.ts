@@ -1,13 +1,3 @@
-// CDK app for the cdk-real-drift EC2 Auto Scaling step-scaling false-positive
-// test. An EC2 ASG with a StepScaling policy is a common production pattern. Its
-// StepScalingPolicyConfiguration.StepAdjustments is an OBJECT array whose
-// elements carry NO standard identity field (Key/Id/Name) — so the global
-// identity-keyed sort does NOT cover it. EC2 Auto Scaling returns StepAdjustments
-// in its own canonical order (by interval bound); here they are declared OUT of
-// order (upper band first). If AWS reorders them and the path is not folded, a
-// positional diff false-flags StepAdjustments on a freshly deployed + recorded
-// stack. A clean record -> check MUST be CLEAN. The ASG keeps desiredCapacity 0
-// (no instances launch) so the test is fast and cheap.
 import { App, RemovalPolicy, Stack } from "aws-cdk-lib";
 import { Vpc, InstanceType, InstanceClass, InstanceSize, MachineImage, SubnetType, LaunchTemplate } from "aws-cdk-lib/aws-ec2";
 import { AutoScalingGroup, CfnScalingPolicy } from "aws-cdk-lib/aws-autoscaling";
@@ -35,9 +25,8 @@ const asg = new AutoScalingGroup(stack, "Asg", {
   desiredCapacity: 0,
 });
 
-// L1 ScalingPolicy so we control the exact StepAdjustments array order (the L2
-// scaleOnMetric sorts the steps, hiding any AWS-side reorder). Declared OUT of
-// ascending-bound order on purpose (upper band first).
+// L1 because L2 scaleOnMetric sorts steps. Keep StepAdjustments out of bound order (upper band
+// first).
 new CfnScalingPolicy(stack, "StepPolicy", {
   autoScalingGroupName: asg.autoScalingGroupName,
   policyType: "StepScaling",

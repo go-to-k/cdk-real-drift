@@ -79,8 +79,7 @@ export async function resolveProfileRegion(
     client.destroy();
     if (typeof region === 'string' && region.length > 0) return region;
   } catch {
-    // the SDK throws "Region is missing" when nothing resolves — fall through to the richer
-    // fallbacks the
+    // The SDK throws when no region resolves: fall through to the other sources.
   }
   return defaultProfileRegionFromIni() ?? (await regionFromImds());
 }

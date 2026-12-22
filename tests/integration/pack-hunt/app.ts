@@ -1,19 +1,3 @@
-// False-positive probe (real AWS): barest forms of six common types that have
-// only rich (or zero) fixture coverage — each declares ONLY what CFn requires,
-// so the undeclared default surface is maximal:
-// - Lambda LayerVersion (asset Content only; CompatibleRuntimes/Architectures
-//   undeclared) — rich-only until now.
-// - Lambda function on arm64 (the arm path's defaults were only ever deployed
-//   inside rich fixtures).
-// - CloudWatch Dashboard (DashboardBody only — also a JSON-string echo probe).
-// - CloudWatch CompositeAlarm (AlarmName+AlarmRule; ActionsEnabled undeclared).
-// - SNS FIFO topic (TopicName+FifoTopic; ContentBasedDeduplication /
-//   FifoThroughputScope / ArchivePolicy undeclared) — only a rich KMS+dedup
-//   FIFO fixture existed.
-// - EventBridge Pipes (Source+Target+RoleArn; DesiredState + batch parameter
-//   defaults undeclared) — rich-only until now.
-// Nothing bills while idle. A first `check` (pre-record) must show ZERO
-// [Potential Drift].
 import { App, Stack, Tags } from "aws-cdk-lib";
 import { CfnAlarm, CfnCompositeAlarm, CfnDashboard } from "aws-cdk-lib/aws-cloudwatch";
 import { PolicyStatement, Role, ServicePrincipal } from "aws-cdk-lib/aws-iam";
@@ -27,12 +11,10 @@ const app = new App();
 Tags.of(app).add("cdkrd:ephemeral", "1");
 const stack = new Stack(app, "CdkrdHunt0714Pack");
 
-// --- Lambda LayerVersion, barest (Content only via asset) ---
 new LayerVersion(stack, "HuntLayer", {
   code: Code.fromAsset("layer-src"),
 });
 
-// --- Lambda on arm64, barest ---
 const fnRole = new Role(stack, "HuntArmRole", {
   assumedBy: new ServicePrincipal("lambda.amazonaws.com"),
 });
@@ -44,7 +26,6 @@ new CfnFunction(stack, "HuntArmFn", {
   role: fnRole.roleArn,
 });
 
-// --- CloudWatch Dashboard, barest (JSON-string body echo probe) ---
 new CfnDashboard(stack, "HuntDashboard", {
   dashboardBody: JSON.stringify({
     widgets: [
@@ -60,7 +41,6 @@ new CfnDashboard(stack, "HuntDashboard", {
   }),
 });
 
-// --- CloudWatch metric alarm (named, for the composite rule) + composite ---
 const alarm = new CfnAlarm(stack, "HuntAlarm", {
   alarmName: "CdkrdHunt0714PackChild",
   comparisonOperator: "GreaterThanThreshold",
@@ -77,13 +57,11 @@ const composite = new CfnCompositeAlarm(stack, "HuntComposite", {
 });
 composite.addDependency(alarm);
 
-// --- SNS FIFO topic, barest ---
 new CfnTopic(stack, "HuntFifoTopic", {
   topicName: "CdkrdHunt0714Pack.fifo",
   fifoTopic: true,
 });
 
-// --- EventBridge Pipe, barest (SQS -> SQS) ---
 const srcQueue = new CfnQueue(stack, "HuntPipeSrc", {});
 const dstQueue = new CfnQueue(stack, "HuntPipeDst", {});
 const pipeRole = new Role(stack, "HuntPipeRole", {
