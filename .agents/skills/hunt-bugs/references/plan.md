@@ -42,8 +42,9 @@ stray `cd`), it NESTS a worktree inside one, and deleting the outer workspace ta
 the inner directory, its uncommitted work and its git registration with it
 (go-to-k/cdk-real-drift#1842). Settle the launch mode with the probe the `/work-issues`
 skill holds (`references/launch-mode.md`) — it is the ONLY copy; do not re-implement
-it. IN-PLACE means create nothing and hunt on the branch already checked out here
-(deps and `dist/` are usually already built), and §8 then removes nothing.
+it. IN-PLACE means create no worktree, RECORD the probe's `LAUNCH_BRANCH`, and branch
+here (`git fetch origin && git switch -c <branch> origin/main`): a PR opened from
+`LAUNCH_BRANCH` would delete the outer tool's remote branch on merge. §8 restores it.
 
 ### 2. Scaffold fixtures + ARM the cleanup tracker
 

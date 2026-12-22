@@ -362,18 +362,18 @@ detail:
   `git merge-base --is-ancestor "$base" HEAD || exit 0`, so a lane cut from a
   stale local `main` leaves that gate INERT — basing on `origin/main` is what
   turns it ON (the `/work-issues` copy was corrected in
-  go-to-k/cdk-real-drift#1847; every copy now agrees). The orchestrator
-  integrates by `git checkout <branch> -- <files>` (NEVER `git merge`), then
-  `git worktree remove`; the main checkout is reserved for integration —
-  `main` checkouts, pulls, and PR plumbing only. **That recipe is the
+  go-to-k/cdk-real-drift#1847; every copy now agrees). Each lane
+  lands through its own PR, then `git worktree remove`; the main checkout is
+  reserved for `main` pulls and PR plumbing. **That recipe is the
   MAIN-CHECKOUT case and is wrong from anywhere else**
   (go-to-k/cdk-real-drift#1842): when the session is ALREADY inside a linked
   worktree (an Orca/ADE workspace, a stray `cd` into an existing lane),
   `git worktree add` NESTS one worktree inside another, and deleting the outer
   workspace takes the inner directory, its uncommitted work and its git
-  registration with it. There, create nothing and remove nothing: work on the
-  branch already checked out, one lane at a time, and leave the tree for
-  whoever made it. `/work-issues` computes which case applies before its first
+  registration with it. There, create and remove no WORKTREE: branch in place
+  off `origin/main`, one lane at a time, never committing onto the branch the
+  tree arrived on, then switch back to it as-is and leave the tree for whoever
+  made it. `/work-issues` computes which case applies before its first
   stage and `/hunt-bugs` points at that probe; do not re-implement it here.
 - **All changes go through a pull request — never commit directly to `main`.**
   Branch → run the checks → commit → push → `gh pr create`; the reviewer

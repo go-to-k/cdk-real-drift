@@ -22,10 +22,10 @@ Take it all the way to merged — do not leave a green PR hanging:
    wt-<name>` if the branch lingers, and `git worktree prune`; confirm with
    `git worktree list`.
    **A hunt launched IN-PLACE (§1) added none, so it removes none**: it must not
-   `git worktree remove` the tree it is running in — that deletes its own cwd — nor
-   `git branch -D` the branch it is standing on. Cleanup of that tree belongs to
-   whoever created it, so say so in the wrap instead; `--delete-branch` on the merge
-   still removes the REMOTE branch, which is fine.
+   `git worktree remove` the tree it is running in — that deletes its own cwd — it
+   owes the BRANCH instead: `git switch <LAUNCH_BRANCH>` as-is (no pull, no rebase),
+   then `git branch -D` only the branch this hunt made. The tree belongs to whoever
+   created it; say so in the wrap.
 
 ### 9. Record what you learned
 

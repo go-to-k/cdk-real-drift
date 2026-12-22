@@ -57,9 +57,9 @@ requirement.
 6. **Live-test changed behavior (per-PR, collision-safe)** — passing unit tests
    are not a working feature. Build with `vp pack`, then scope the test to THIS
    PR:
-   - CLI surface → `node dist/cli.js <check|accept|revert> <args>` against a
-     synthesized `cdk.out` / `.cdkrd/baselines/<stack>.<region>.json`, covering
-     each output mode (`--json` / `--show-all` / `--fail-on` / `--dry-run`).
+   - CLI surface → `node dist/cli.js <check|record|ignore|revert> <args>` against a
+     synthesized `cdk.out` / `.cdkrd/baselines/<stack>.<accountId>.<region>.json`, covering
+     each output mode (`--json` / `--show-all` / `--fail` / `--dry-run`).
    - Library change → a minimal repro importing the new code path.
    - A classify / fold / FP-fix → the harvested **corpus** is the authoritative
      live data; `vp test run corpus-replay` replays the fold offline. A fix

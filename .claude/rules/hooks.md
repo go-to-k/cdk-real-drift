@@ -26,7 +26,7 @@ with no merge button, and `branch-gate` was what refused that.
 
 **What the server cannot see**, so do not over-trust it: a commit on a LOCAL
 `main` (reversible with `git branch` + `git reset --hard origin/main`), and a
-red check outside the three required contexts. Both rows are in
+red check outside the four required contexts. Both rows are in
 [docs/tooling-backlog.md](../../docs/tooling-backlog.md).
 
 `git push --dry-run` does NOT probe any of this, so do not reach for it as

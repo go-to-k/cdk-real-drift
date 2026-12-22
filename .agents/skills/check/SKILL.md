@@ -8,7 +8,7 @@ description: Run local quality checks (typecheck, lint, build, tests). Quick che
 Run all local quality checks to verify the current state quickly. This is the
 LOCAL half of the flow — it runs no real-AWS deploy/destroy — and mirrors the CI
 workflow (`.github/workflows/ci.yml`), which runs typecheck / lint+format /
-build / unit tests on every push.
+build / unit tests / hook suites on every push.
 
 ## Steps
 
@@ -25,6 +25,7 @@ Run these sequentially and report results:
    because the binary under test lacks the change.
 4. `vp test run` (Vitest unit tests; `tests/integration/**` is excluded by
    `vite.config.ts`). Prefer this direct form over `vp run test`.
+5. `vp run test:hooks` — the `.claude/hooks/*.test.sh` suites, a separate CI step.
 
 When piping any of the above to `tail` / `head` / `grep`, **check the actual
 output content** for `Error` / `Command failed` markers — `$?` after a pipeline
@@ -36,12 +37,13 @@ capture without piping:
 
 Report as a table:
 
-| Check                            | Result    |
-| -------------------------------- | --------- |
-| typecheck (`vp run typecheck`)   | pass/fail |
-| lint + format (`vp check --fix`) | pass/fail |
-| build (`vp pack`)                | pass/fail |
-| tests (N files, M tests)         | pass/fail |
+| Check                             | Result    |
+| --------------------------------- | --------- |
+| typecheck (`vp run typecheck`)    | pass/fail |
+| lint + format (`vp check --fix`)  | pass/fail |
+| build (`vp pack`)                 | pass/fail |
+| tests (N files, M tests)          | pass/fail |
+| hook suites (`vp run test:hooks`) | pass/fail |
 
 If all pass, confirm "All checks passed." If any fail, show the error output
 and STOP.

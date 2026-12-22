@@ -22,16 +22,16 @@ the docs describe, so an early run only has to be repeated.
      verbatim in README.md "Commands & options" and "Quick start".
    - `src/cli-args.ts` — flag parsing (flag names, defaults, exit codes).
    - `src/revert/writers.ts` — `SDK_WRITERS` is the set of types cdkrd can
-     actually revert. README.md "Known limitations" makes claims about what is
+     actually revert. `docs/limitations.md` makes claims about what is
      / is not revertable; a change to `SDK_WRITERS` keys can make a "not
      revertable" claim stale (or vice versa).
    - `src/read/router.ts` / `src/read/overrides.ts` — the CC-API vs
-     SDK-override read routing, documented in README.md "CC-gap types read via
-     SDK overrides".
+     SDK-override read routing; README.md "IAM permissions" lists the calls the
+     overrides make.
    - **any new file added** under `src/**` — confirm it doesn't contradict the
      architecture described in DESIGN.md.
-   - `package.json` — dependency additions/removals (README.md "Develop" /
-     "Install" mention the toolchain).
+   - `package.json` — dependency additions/removals (CONTRIBUTING.md
+     mentions the toolchain).
    - `README.md`, `DESIGN.md`, `docs/**` — the docs themselves.
 
    If none apply (only internal src files, no new files, no deps changed),
@@ -40,15 +40,15 @@ the docs describe, so an early run only has to be repeated.
 
 3. **When a deep review is warranted**, map changed source to docs:
    - `src/cli.ts` (HELP) / `src/cli-args.ts` → README.md "Commands & options",
-     "Quick start", exit codes. Confirm every command (`check` / `accept` /
-     `revert`) and flag in the source `HELP` string appears in README.md, and
+     "Quick start", exit codes. Confirm every command (`check` / `record` /
+     `ignore` / `revert`) and flag in the source `HELP` string appears in README.md, and
      that README.md lists no flag the source no longer parses.
-   - `src/revert/writers.ts` (`SDK_WRITERS`) → README.md "Known limitations":
+   - `src/revert/writers.ts` (`SDK_WRITERS`) → `docs/limitations.md`:
      confirm the revertable / non-revertable claims match the actual map keys.
-   - `src/read/**` → README.md "CC-gap types read via SDK overrides" and the
-     low-noise normalization section.
+   - `src/read/**` → README.md "IAM permissions" and "How drift is judged",
+     and `docs/limitations.md` (per-type read gaps).
    - New files / architecture changes → DESIGN.md.
-   - `package.json` dependency changes → README.md "Develop".
+   - `package.json` dependency changes → CONTRIBUTING.md.
 
 4. **Read the relevant doc sections** and compare with the actual code to find:
    - Stale flag names / removed flags still documented (or new flags
@@ -60,7 +60,7 @@ the docs describe, so an early run only has to be repeated.
 5. **Report findings** as a checklist: each discrepancy with file + section + a
    suggested fix. If none found, confirm documentation is consistent.
 
-6. **Fix the issues** (or ask for confirmation first).
+6. **Fix the issues** in the same PR.
 
 ## Important
 
