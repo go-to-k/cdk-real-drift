@@ -111,7 +111,7 @@ that the targeted noise is removed and that genuine drift still surfaces.
 Run these, every time — **recommended, not enforced**. No hook and no marker
 blocks a commit on them; skipping them is how `main` goes red.
 
-- `/check` — typecheck / lint+format / build / unit tests.
+- `/check` — typecheck / lint+format / build / unit tests / hook suites.
 - `/check-docs` — README / DESIGN / docs consistency with src. Once per PR, at
   the final sha.
 

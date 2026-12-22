@@ -3,7 +3,7 @@
 ## 6. Checks + PR (per lane)
 
 Two mechanical conditions block a merge, and the first is the SERVER's: the
-`main` ruleset requires `ci-ok`, `check` and `English-only (PR title / body)`
+`main` ruleset requires `ci-ok`, `check`, `English-only (PR title / body)` and `zizmor`
 with zero bypass actors, so GitHub refuses the merge while any of them is red or
 pending. It also requires a PULL REQUEST for any change to `main` and allows
 only a SQUASH merge, so `git push origin main` is refused whatever its checks
@@ -55,7 +55,7 @@ Fenced by `tests/gate-if-matchers-1801.test.ts`.
 
 ## 7. If main advanced while you worked (parallel merges)
 
-A peer's merges move `main`, so `git diff main..<branch>` shows **phantom
+A peer's merges move `main`, so `git diff origin/main..<branch>` shows **phantom
 removals** of the peer's added lines — a stale-base artifact, NOT real
 deletions. Confirm the TRUE diff and rebase:
 

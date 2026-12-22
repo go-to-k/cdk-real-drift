@@ -27,14 +27,15 @@ requirement.
    `$?` after a pipeline is the last stage's, not the build tool's.
 
 2. **Tests**: `vp test run` (directly, not `vp run test` — same cache
-   foot-gun); report file + test counts. Then **coverage of changes**: compare
+   foot-gun) and `vp run test:hooks`; report file + test counts. Then **coverage of changes**: compare
    `git diff --name-only "$(git merge-base origin/main HEAD)"` for `src/` vs
    `tests/`; changed `src/` logic with no corresponding test is a **fail** —
    add them before proceeding.
 
 3. **Working tree**: `git status` — commit any lint / doc fix this run made.
 
-4. **Docs consistency**: run `/check-docs` ONCE PER PR, at the FINAL sha.
+4. **Docs consistency**: run `/check-docs` ONCE PER PR, at the FINAL sha. If it
+   fixes anything, commit, and that commit is the final sha: re-check step 3.
 
 5. **Code review**
    - `git diff "$(git merge-base origin/main HEAD)"` — read the whole diff: is
@@ -57,9 +58,9 @@ requirement.
 6. **Live-test changed behavior (per-PR, collision-safe)** — passing unit tests
    are not a working feature. Build with `vp pack`, then scope the test to THIS
    PR:
-   - CLI surface → `node dist/cli.js <check|accept|revert> <args>` against a
-     synthesized `cdk.out` / `.cdkrd/baselines/<stack>.<region>.json`, covering
-     each output mode (`--json` / `--show-all` / `--fail-on` / `--dry-run`).
+   - CLI surface → `node dist/cli.js <check|record|ignore|revert> <args>` against a
+     synthesized `cdk.out` / `.cdkrd/baselines/<stack>.<accountId>.<region>.json`, covering
+     each output mode (`--json` / `--show-all` / `--fail` / `--dry-run`).
    - Library change → a minimal repro importing the new code path.
    - A classify / fold / FP-fix → the harvested **corpus** is the authoritative
      live data; `vp test run corpus-replay` replays the fold offline. A fix

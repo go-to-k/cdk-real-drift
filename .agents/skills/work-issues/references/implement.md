@@ -153,8 +153,9 @@ is load-bearing.
 
 - **Calibrate a repo-wide SCANNER against the PRE-FIX broken tree, not the
   issue's wording**: classify every hit by hand, let the split decide the rule,
-  then drive the failure direction (`git stash push <the repaired file>` → hits
-  with line numbers → `git stash pop`).
+  then drive the failure direction (copy the repaired file to a temp dir, put the pre-fix one back
+  from `git show origin/main:<file>` → hits with line numbers → restore your copy;
+  never `git stash`, which every worktree shares).
 - **Write the defect in EVERY spelling the language allows** —
   `not.toContain('stdin.isTTY')` misses `process.stdin['isTTY']`, destructuring
   and `isatty(0)`. **When round three is still ADDING spellings the instrument is
