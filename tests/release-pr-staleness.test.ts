@@ -96,7 +96,7 @@ function commit(repo: string, file: string, body: string, subject: string): stri
 interface Run {
   status: number;
   output: string;
-  /** One entry per gh call, but a multi-line --body adds newlines: safe to search, unsafe to count. */
+  /** One gh call can span several entries (multi-line --body): safe to search, unsafe to count. */
   ghCalls: string[];
 }
 

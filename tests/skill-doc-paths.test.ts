@@ -89,8 +89,8 @@ describe('skill docs cite real repo paths', () => {
 
   it('actually inspects a meaningful number of citations (the extractor is not a no-op)', () => {
     const total = docs.reduce((n, rel) => n + citations(rel).length, 0);
-    // Anti-vacuity floor: scanning only the SKILL.md files, without `references.md`, falls well
-    // below it.
+    // Anti-vacuity floor: scanning only the SKILL.md files, without `references/*.md`, falls
+    // well below it.
     expect(total).toBeGreaterThanOrEqual(60);
   });
 });
