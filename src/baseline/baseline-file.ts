@@ -45,8 +45,8 @@ export interface BaselineFile {
   capturedAt: string;
   templateHash: string;
   recorded: RecordedEntry[];
-  // completeResources is monotonic: declining to record a newly appeared value must not demote the
-  // resource.
+  // Monotonic except for ignored, never-recorded undeclared values: declining to record a newly
+  // appeared value must not demote the resource.
   completeResources?: string[];
   recordedPhysicalIds?: Record<string, string>;
   // Declared-source fingerprint per recordedKey: a changed source means an IaC redeploy (hash is
@@ -428,8 +428,7 @@ export function computeCompleteResources(
   const blocked = new Set<string>();
   const blockedByIgnore = new Set<string>();
   for (const f of findings) {
-    // Write-only and compare-only readGaps must not block completeness; only an unread live model
-    // does.
+    // Write-only and compare-only readGaps must not block completeness; every other readGap must.
     if (
       f.tier === 'skipped' ||
       f.tier === 'deleted' ||
@@ -1174,7 +1173,8 @@ export function applyBaseline(
     const liveType = liveTypeByLogical.get(e.logicalId);
     return liveType !== undefined && liveType !== e.resourceType;
   };
-  // First entry wins per (logicalId, resourceType, path).
+  // The key includes resourceType so a logicalId reused for a different type never matches
+  // old-type entries.
   const entryKey = (logicalId: string, resourceType: string, path: string): string =>
     `${logicalId}\0${resourceType}\0${path}`;
   const entryByKey = new Map<string, RecordedEntry>();
@@ -1191,9 +1191,9 @@ export function applyBaseline(
       f = { ...stamped };
       delete f.deployedSourceHash;
     }
-    // Full model unread: `actual` is only an identity snippet, so never report it as changed.
     if (f.tier === 'added') {
       const entry = entryFor(f);
+      // `actual` is only an identity snippet here, so it cannot prove a change.
       if (f.modelReadFailed) {
         if (entry) continue;
         kept.push({ ...f, unrecorded: true });

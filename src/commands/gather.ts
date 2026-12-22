@@ -63,8 +63,8 @@ function liveModelMap(reads: Map<string, ReadResult>): Map<string, Record<string
   return out;
 }
 
-// Types listed here must match classify's DEFAULT_SG_LIST_PATHS; a missing one silently disables
-// SG-swap detection.
+// Types whose undeclared default SG list classify gates on VPC-default SG ids; a type missing here
+// gets no prefetch, so an SG swap or append stays folded.
 export const DEFAULT_SG_LIST_TYPES: ReadonlySet<string> = new Set([
   'AWS::ElasticLoadBalancingV2::LoadBalancer',
   'AWS::EC2::NetworkInterface',
@@ -89,8 +89,6 @@ const DEFAULT_SUBNET_LIST_TYPES: ReadonlySet<string> = new Set([
   'AWS::ElastiCache::ServerlessCache',
 ]);
 
-// On lookup error return undefined so classify surfaces the raw sg-id; folding an arbitrary id
-// would hide a rogue SG.
 const EB_SG_OPTION_KEYS = new Set([
   'aws:elb:loadbalancer|SecurityGroups',
   'aws:autoscaling:launchconfiguration|SecurityGroups',
@@ -311,7 +309,7 @@ export async function fetchDmsAllocatedStorageDefaults(
       marker = r.Marker;
     } while (marker);
   } catch {
-    // fail open
+    // fail open — leave whatever was collected (possibly empty)
   }
   dmsAllocatedStorageDefaultsCache.set(scopedKey(region), map);
   return map;
@@ -446,7 +444,7 @@ export async function readAddedModel(
         });
         if (raw !== undefined) return normalizeWith(raw);
       } catch {
-        // fall through to the snippet degrade
+        // fall through to the snippet degrade below
       }
     }
     return { model: c.live, ok: false };
@@ -954,8 +952,6 @@ export function buildClientVpnEndpointSiblingVpcs(desired: Desired): Record<stri
   return out;
 }
 
-// The re-resolved GetAtt is already a literal domain string, so also match it against each
-// distribution's live DomainName.
 export function buildRdsReplicaSourceModels(
   desired: Desired,
   liveByLogical?: Map<string, Record<string, unknown>>
@@ -1009,6 +1005,7 @@ export function buildCloudFrontStagingDistCdPolicyIds(
     if (!Array.isArray(dns)) continue;
     const policyId = r.physicalId ?? null;
     for (const el of dns) {
+      // A resolved GetAtt is a literal domain, so also match each distribution's live DomainName.
       const distLogical =
         refLogicalId(el) ??
         (typeof el === 'string' ? distByDomain.get(el.toLowerCase()) : undefined);

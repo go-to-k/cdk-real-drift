@@ -13,8 +13,6 @@ function decodeCdkJson(buf: Buffer): string {
 
 export function resolveApp(explicit: string | undefined): string | undefined {
   if (explicit) return explicit;
-  // A missing cdk.json returns undefined; one that exists but cannot be read or parsed gets its
-  // own error.
   if (!existsSync('cdk.json')) return undefined;
   let text: string;
   try {

@@ -819,8 +819,8 @@ export interface ApiGatewayV2ChildInput {
   liveRoutes: { id: string; key?: string | undefined }[];
   liveIntegrations: { id: string; label?: string | undefined }[];
   specMaterialized?: boolean | undefined;
-  // Integrations stay unreconciled for Body/quick-create APIs: their identity cannot be derived
-  // from the template.
+  // null means an unparseable Body: skip the route diff. Integrations stay unreconciled for
+  // Body/quick-create APIs because their identity cannot be derived.
   specRouteKeys?: Set<string> | null | undefined;
   quickCreate?: boolean | undefined;
 }
@@ -1924,7 +1924,7 @@ async function enumerateEventBusChildren(ctx: EnumeratorContext): Promise<AddedC
 }
 
 // OpenSearch auto-creates these clients; names are user-settable, so skip only when a domain
-// targets this pool.
+// targets this pool or that lookup fails.
 const OPENSEARCH_SERVICE_CLIENT_PREFIXES = ['AWSElasticsearch-', 'AmazonOpenSearchService-'];
 
 function isOpenSearchServiceClient(name: string | undefined): boolean {
@@ -2065,7 +2065,6 @@ async function pageUserPoolResourceServers(
   return out;
 }
 
-// Cognito's built-in `Cognito` provider is never an out-of-band add.
 const BUILTIN_COGNITO_PROVIDER_NAME = 'Cognito';
 
 export interface UserPoolIdentityProviderInput {
@@ -2151,7 +2150,8 @@ export async function openSearchDomainTargetsPool(
     }
     return false;
   } catch {
-    // Fail closed to corroborated: a read error must never produce a false `added`.
+    // On a read error, assume a domain targets this pool and keep skipping the client, so a failed
+    // lookup never produces a false `added`.
     return true;
   }
 }
@@ -3038,7 +3038,6 @@ export function diffVpcSecurityGroupChildren(input: VpcSecurityGroupChildInput):
 
 const NAT_GATEWAY_GONE_STATES = new Set(['deleted', 'deleting', 'failed']);
 
-// Deleted NAT gateways stay visible in DescribeNatGateways for a while.
 export interface VpcNatGatewayChildInput {
   declaredNatGatewayIds: string[];
   liveNatGateways: { id: string; state?: string | undefined; label?: string | undefined }[];
@@ -3699,8 +3698,6 @@ export async function enumerateKmsKeyChildren(ctx: EnumeratorContext): Promise<A
     diffKmsKeyGrants({ liveGrants })
   );
 }
-
-// Synthetic type: CFn/CC have no KMS grant resource; revert uses RevokeGrant.
 
 export function isAwsServicePrincipal(principal: string | undefined): boolean {
   if (typeof principal !== 'string' || principal.startsWith('arn:')) return false;
@@ -4437,8 +4434,6 @@ async function enumerateGlueDatabaseChildren(ctx: EnumeratorContext): Promise<Ad
     | undefined;
   if (dbInput?.TargetDatabase !== undefined || dbInput?.FederatedDatabase !== undefined) return [];
 
-  // Resource-link and federated databases have no tables of their own; GetTables on a link proxies
-  // to the target.
   const declaredTableNames: string[] = [];
   for (const r of desired.resources) {
     if (

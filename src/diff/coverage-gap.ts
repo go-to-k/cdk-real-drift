@@ -1,8 +1,8 @@
 import type { Finding } from '../types.js';
 
 /**
- * Only permission-fixable read gaps count; write-only, not-echoed and masked properties can never
- * be read.
+ * Only failed reads and failed comparison lookups count; write-only, not-echoed and masked
+ * properties can never be read.
  */
 export function isCoverageReadGap(f: Finding): boolean {
   return f.tier === 'readGap' && (f.readFailed === true || f.compareOnly === true);

@@ -95,7 +95,10 @@ export function contextIgnoredWarning(
   );
 }
 
-/** Delete only a context file that synth itself created and that is empty; never a user's file. */
+/**
+ * Does not check emptiness: delete only if the file is also empty, or real lookup results are
+ * lost. Never delete a file that existed before synth.
+ */
 export function shouldRemoveEmptyContextFile(existedBefore: boolean, existsNow: boolean): boolean {
   return !existedBefore && existsNow;
 }
@@ -186,7 +189,6 @@ export async function synthApp(app: string, opts: SynthOptions = {}): Promise<Sy
     });
   }
 
-  // Omit `stacks` when unscoped: toolkit-lib then defaults to ALL_STACKS.
   const synthStart = Date.now();
   const cached = await toolkit.synth(source, stackSelector ? { stacks: stackSelector } : undefined);
   if (!isDir) cleanupEmptyContextFile(contextFile, contextFileExistedBefore);

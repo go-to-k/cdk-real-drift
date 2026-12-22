@@ -39,8 +39,8 @@ function diffAt(
       out.push({ path, stateValue: sv, awsValue: av });
       return;
     }
-    // With no shared keys, replace wholesale: a key-subset revert never removes live keys, and AWS
-    // rejects one-of fields.
+    // With no shared keys, emit the whole object: a key-subset revert never removes live-only
+    // keys, and AWS rejects a one-of field with both set.
     const svKeys = Object.keys(sv);
     if (svKeys.length > 0 && Object.keys(av).length > 0 && !svKeys.some((k) => k in av)) {
       out.push({ path, stateValue: sv, awsValue: av });

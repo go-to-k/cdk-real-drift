@@ -27,7 +27,8 @@ export interface Finding {
   nested?: boolean;
   freeFormKey?: boolean;
   arrayDelta?: ArrayDelta;
-  // Set only for the stale-source void check; applyBaseline strips it.
+  // Added tier only: the full live model was unreadable, so `actual` is only an identity snippet.
+  // Never snapshot it or report it as changed since record.
   modelReadFailed?: boolean;
   deployedSourceHash?: string;
   parentLogicalId?: string | undefined;

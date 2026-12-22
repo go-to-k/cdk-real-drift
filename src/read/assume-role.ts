@@ -77,9 +77,9 @@ function providerFor(roleArn: string, region: string, verb: Verb): CredentialPro
   return p;
 }
 
-// Must use AMBIENT_CREDENTIALS, never a previous stack's assumed role.
 let ambientAccount: Promise<string | undefined> | undefined;
 
+// Must use AMBIENT_CREDENTIALS, never a previous stack's assumed role.
 async function resolveAmbientAccount(region: string): Promise<string | undefined> {
   ambientAccount ??= (async () => {
     try {
@@ -90,7 +90,8 @@ async function resolveAmbientAccount(region: string): Promise<string | undefined
     }
   })();
   const account = await ambientAccount;
-  // Do not cache a failure.
+  // Do not cache a failure: one transient STS error would otherwise fail every later env-agnostic
+  // stack of the run.
   if (account === undefined) ambientAccount = undefined;
   return account;
 }

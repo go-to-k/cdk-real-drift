@@ -1,6 +1,5 @@
 export const ASSUME_ROLE_PLACEHOLDERS = ['{account}', '{region}'] as const;
 
-// IAM role ARN with optional path; path segments must be non-empty.
 const ROLE_ARN_RE = /^arn:aws(?:-[a-z]+)*:iam::\d{12}:role\/(?:[\w+=,.@-]+\/)*[\w+=,.@-]+$/;
 
 function substitute(template: string, account: string, region: string): string {

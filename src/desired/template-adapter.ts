@@ -31,8 +31,8 @@ export function parseTemplateBody(body: string): Record<string, unknown> {
   return parseCfnTemplate(body);
 }
 
-// physIds and deployed types come from the live stack, while under --pre-deploy the template is
-// the local synth one.
+// Under --pre-deploy, physIds come from the live stack but the template is the local synth: ids
+// missing from it are resources the next deploy will delete.
 export function deletedResourceInfo(
   physIds: Record<string, string>,
   template: Record<string, unknown>,

@@ -539,11 +539,12 @@ const dimSetEqual = (a: unknown, b: unknown): boolean => {
     JSON.stringify(
       (Array.isArray(v) ? (v as { Name?: unknown; Value?: unknown }[]) : [])
         .map((d): [string, string] => [str(d.Name) ?? '', str(d.Value) ?? ''])
-        // ExcludedTimeRanges must be zone-less `YYYY-MM-DDTHH:MM:SS`; CFn rejects a trailing Z.
         .sort((x, y) => (x[0] === y[0] ? x[1].localeCompare(y[1]) : x[0].localeCompare(y[0])))
     );
   return norm(a) === norm(b);
 };
+// Emit ExcludedTimeRanges times as zone-less `YYYY-MM-DDTHH:MM:SS`, without milliseconds or a
+// trailing Z.
 const cfnRangeTime = (v: unknown): unknown =>
   v instanceof Date ? v.toISOString().slice(0, 19) : v;
 const readCloudWatchAnomalyDetector: OverrideReader = async ({ declared, region }) => {
@@ -556,8 +557,7 @@ const readCloudWatchAnomalyDetector: OverrideReader = async ({ declared, region 
   if (!mathDecl && (!ns || !metric || !stat)) return undefined;
 
   const c = new CloudWatchClient({ region, ...READ_RETRY });
-  // ListAnomalyDetectors defaults to SINGLE_METRIC: math detectors require
-  // AnomalyDetectorTypes=METRIC_MATH.
+  // DescribeAnomalyDetectors defaults to SINGLE_METRIC, so request METRIC_MATH explicitly.
   const filters = mathDecl
     ? { AnomalyDetectorTypes: ['METRIC_MATH' as const] }
     : { Namespace: ns, MetricName: metric };
@@ -673,8 +673,6 @@ const readDlmLifecyclePolicy: OverrideReader = async ({ physicalId, declared, re
   return model;
 };
 
-// Do not project the per-engine *Settings: AWS default-fills them and their shapes differ from
-// CFn, causing false drift.
 async function attachDmsTags(
   c: DatabaseMigrationServiceClient,
   arn: string,
@@ -696,6 +694,8 @@ async function attachDmsTags(
   }
 }
 
+// Do not project the per-engine *Settings: AWS default-fills them and their shapes differ from
+// CFn, causing false drift.
 const readDmsEndpoint: OverrideReader = async ({ physicalId, declared, region }) => {
   const id = str(physicalId);
   if (!id) return undefined;
@@ -1175,7 +1175,6 @@ const readDaxParameterGroup: OverrideReader = async ({ physicalId, region }) => 
   const p = await c.send(new DescribeDaxParametersCommand({ ParameterGroupName: name }));
   const values: Record<string, string> = {};
   for (const param of p.Parameters ?? []) {
-    // DAX returns many system-fixed parameters (IsModifiable 'FALSE') that users cannot declare.
     if (param.IsModifiable === 'FALSE') continue;
     const pName = str(param.ParameterName);
     const pValue = param.ParameterValue;
@@ -1470,7 +1469,6 @@ const readGlueTable: OverrideReader = async ({ physicalId, declared, region }) =
   copy('StorageDescriptor', 'StorageDescriptor');
   copy('ViewOriginalText', 'ViewOriginalText');
   copy('ViewExpandedText', 'ViewExpandedText');
-  // TargetTable is set only on Glue resource-link tables.
   copy('TargetTable', 'TargetTable');
   const model: Record<string, unknown> = { DatabaseName: dbName, TableInput: ti };
   if (catalogId) model.CatalogId = catalogId;
@@ -1531,8 +1529,6 @@ const readGlueWorkflow: OverrideReader = async ({ physicalId, declared, region, 
   return out;
 };
 
-// HidePassword and drop any *PASSWORD property: no credential may enter the baseline. SECRET_ID is
-// an ARN, so keep it.
 const GLUE_CONNECTION_MANAGED = new Set([
   'CreationTime',
   'LastUpdatedTime',
@@ -1958,7 +1954,6 @@ const readCodeBuildProject: OverrideReader = async ({ physicalId, declared, regi
   return model;
 };
 
-// Keep Arn and Id: stripped from compare, but `Fn::GetAtt` resolves against them.
 async function attachServiceDiscoveryTags(
   c: ServiceDiscoveryClient,
   arn: string,
@@ -1990,6 +1985,7 @@ const readServiceDiscoveryNamespace: OverrideReader = async ({ physicalId, decla
   const model: Record<string, unknown> = {};
   if (ns.Name !== undefined) model.Name = ns.Name;
   if (ns.Description !== undefined) model.Description = ns.Description;
+  // Keep Arn and Id: stripped from compare, but `Fn::GetAtt` resolves against them.
   if (ns.Arn !== undefined) model.Arn = ns.Arn;
   if (ns.Id !== undefined) model.Id = ns.Id;
   if (str(ns.Arn))
@@ -2476,7 +2472,6 @@ const readConfigDeliveryChannel: OverrideReader = async ({ physicalId, region })
   return model;
 };
 
-// Project only declared ∩ live non-default certs: several resources can share one listener.
 const declaredCertArns = (declared: Record<string, unknown>): string[] => {
   const list = Array.isArray(declared.Certificates) ? declared.Certificates : [];
   const arns: string[] = [];
@@ -2616,7 +2611,6 @@ const supplementElastiCacheReplicationGroup: SupplementReader = async ({ physica
   return Object.keys(extra).length > 0 ? extra : undefined;
 };
 
-// These writeOnly props are readable only from the member cache clusters.
 function pascalKeysDeep(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(pascalKeysDeep);
   if (v && typeof v === 'object') {
@@ -2889,8 +2883,6 @@ const supplementGlueJob: SupplementReader = async ({ physicalId, region }) => {
   }
 };
 
-// Do not swallow API errors: the router must run its readGap degrade, or the whole declared
-// BotLocales false-flags.
 type Rec = Record<string, unknown>;
 function projectLexPrompt(p: unknown): Rec | undefined {
   const ps = p as {
@@ -2917,6 +2909,8 @@ const LEX_RESOLUTION_STRATEGY_TO_CFN: Record<string, string> = {
   TopResolution: 'TOP_RESOLUTION',
   Concatenation: 'CONCATENATION',
 };
+// Do not swallow API errors: the router must run its readGap degrade, or the whole declared
+// BotLocales false-flags.
 const supplementLexBot: SupplementReader = async ({ physicalId, region }) => {
   const botId = str(physicalId);
   if (!botId) return undefined;

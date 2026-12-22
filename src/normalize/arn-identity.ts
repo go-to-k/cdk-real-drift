@@ -1,4 +1,5 @@
-// Some ARNs (S3) leave region/account empty.
+// Either side may be the ARN. Region/account are compared only when the ARN carries them; some
+// ARNs (S3) leave them empty.
 export function isArnNameMatch(
   desired: unknown,
   actual: unknown,

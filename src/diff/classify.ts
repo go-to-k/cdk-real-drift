@@ -150,8 +150,6 @@ export const ELB_ATTRIBUTE_BAGS: Record<string, string> = {
   'AWS::ElasticLoadBalancingV2::Listener': 'ListenerAttributes',
 };
 
-// Add an entry only if OFF is real drift in every clean-deploy config, including cluster member
-// instances that declare the flag off.
 type OffStateContext = {
   declared: Record<string, unknown>;
   live: Record<string, unknown>;
@@ -170,6 +168,8 @@ const isExpressDeclared = (declared: Record<string, unknown> | undefined): boole
   isRdsExpressCluster(declared?.['WithExpressConfiguration']);
 const isExpressCluster = ({ declared, declaredPreStrip }: OffStateContext): boolean =>
   isExpressDeclared(declaredPreStrip ?? declared);
+// Add an entry only if OFF is real drift in every clean-deploy config, including clusters whose
+// member instances declare the flag off.
 const MEANINGFUL_WHEN_OFF: Record<string, Record<string, (ctx: OffStateContext) => boolean>> = {
   'AWS::KMS::Key': { Enabled: () => true },
   'AWS::KMS::ReplicaKey': { Enabled: () => true },
@@ -205,8 +205,8 @@ const MEANINGFUL_WHEN_OFF: Record<string, Record<string, (ctx: OffStateContext) 
   },
   'AWS::Redshift::ScheduledAction': { Enable: () => true },
   'AWS::RDS::DBInstance': { AutoMinorVersionUpgrade: notRestored('DBSnapshotIdentifier') },
-  // On Aurora the cluster flag echoes member instances' setting, so only Multi-AZ clusters
-  // (mysql/postgres) gate on it.
+  // On Aurora the cluster flag echoes member instances' setting, so its off state is meaningful
+  // only on non-Aurora (Multi-AZ mysql/postgres) clusters.
   'AWS::RDS::DBCluster': {
     AutoMinorVersionUpgrade: (ctx) => {
       const engine = ctx.live['Engine'] ?? ctx.declared['Engine'];
@@ -264,7 +264,8 @@ const MEANINGFUL_WHEN_OFF_NESTED: Record<
     'DataSources.MalwareProtection': () => true,
     'DataSources.MalwareProtection.ScanEc2InstanceWithFindings': () => true,
   },
-  // Cognito PasswordPolicy Require* must not be listed: AWS fills a partial policy with false.
+  // A non-HTTPS health check legitimately reads EnableSNI=false at creation, so only the HTTPS
+  // types treat false as drift.
   'AWS::Route53::HealthCheck': {
     'HealthCheckConfig.EnableSNI': ({ declared, live }) => {
       const cfg = (declared['HealthCheckConfig'] ?? live['HealthCheckConfig']) as
@@ -321,8 +322,8 @@ function guardDutyFeaturesAllAtDefault(features: unknown[]): boolean {
   return features.every(atDefault);
 }
 
-// Fold only a single default SG (append/swap must surface); fail open without the prefetch; keep
-// in sync with gather.ts DEFAULT_SG_LIST_TYPES.
+// Fold only a single-element list holding a VPC default SG (an append or swap must surface); fail
+// open when the prefetch is unavailable.
 export const DEFAULT_SG_LIST_PATHS: Record<string, string> = {
   'AWS::ElasticLoadBalancingV2::LoadBalancer': 'SecurityGroups',
   'AWS::EC2::NetworkInterface': 'GroupSet',
@@ -567,7 +568,8 @@ const REFLECTED_CHILD_PROPS: Record<string, string> = {
 const EVENT_BUS_TYPE = 'AWS::Events::EventBus';
 const EVENT_BUS_POLICY_PROP = 'Policy';
 
-// AWS injects extra statement fields, so match by superset; remove only one per sibling.
+// Match by Sid, else when the live statement is a superset of the sibling's fields (AWS injects
+// extras); remove only one per sibling.
 function subtractSiblingEventBusStatements(
   live: Record<string, unknown>,
   siblingStatements: unknown[]
@@ -829,12 +831,11 @@ function alignCompositeKeySubset(
   });
 }
 
-// Identity-less arrays are not descended: elements cannot be matched reliably.
 const isNestedObject = (x: unknown): x is Record<string, unknown> =>
   x !== null && typeof x === 'object' && !Array.isArray(x);
 
-// Warm throughput echoes capacity at creation and never follows a scale-in, so also gate against
-// the declared capacity.
+// Unresolved GroupSet elements must fail the comparison, so the caller's default-SG gate still
+// applies.
 function nicZeroGroupSetEquals(declaredNics: unknown, liveSgIds: unknown[]): boolean {
   if (!Array.isArray(declaredNics)) return false;
   const nic0 = declaredNics.find(
@@ -863,6 +864,8 @@ function capacityUnit(x: unknown): number | undefined {
   if (typeof x === 'string' && x.trim() !== '' && !Number.isNaN(Number(x))) return Number(x);
   return undefined;
 }
+// Warm throughput echoes capacity at creation and never follows a scale-in, so callers must also
+// gate against the declared capacity.
 function warmThroughputDefault(provisionedThroughput: unknown): Record<string, number> {
   if (isNestedObject(provisionedThroughput)) {
     const read = capacityUnit(provisionedThroughput.ReadCapacityUnits);
@@ -977,7 +980,7 @@ function cloudFrontCdPolicySynonymAtDefault(
   }
 }
 
-// The default policy's cipher Attributes change over time; match by PolicyName only.
+// Match by PolicyType and PolicyName only: the default policy's cipher Attributes change over time.
 const CLB_DEFAULT_SSL_POLICY_NAME = 'ELBSecurityPolicy-2016-08';
 function clbDefaultSslPoliciesAtDefault(
   resourceType: string,
@@ -1023,7 +1026,6 @@ function vpnTunnelOptionsAtDefault(resourceType: string, key: string, value: unk
   });
 }
 
-// CFn truncates both name segments for short-name types (ELBv2 names cap at 32 chars).
 const CFN_RANDOM_SUFFIX = /-[0-9A-Za-z]{12,}$/;
 
 function stripInjectedJsonStringDefaults(
@@ -1156,7 +1158,8 @@ function isPolicySubsetOf(sub: Record<string, unknown>, sup: Record<string, unkn
   return true;
 }
 
-// Numeric-string tolerance only: a schema default string "true" must not fold a live boolean true.
+// Accept a live sub-object of the default, since AWS omits some default sub-keys; a differing or
+// extra non-trivial key must still surface.
 export function matchesKnownDefault(live: unknown, def: unknown): boolean {
   if (deepEqual(live, def)) return true;
   if (!isNestedObject(live) && !isNestedObject(def)) return isNumericStringEqualScalar(live, def);
@@ -1167,6 +1170,7 @@ export function matchesKnownDefault(live: unknown, def: unknown): boolean {
   );
 }
 
+// Never pair array elements by position alone: their order can change.
 function collectNestedUndeclared(
   declaredVal: unknown,
   liveVal: unknown,
@@ -1513,7 +1517,6 @@ function expandExecuteApiResources(policy: unknown, arnPrefix: string): unknown 
   return { ...p, Statement: newStmts };
 }
 
-// `null` memoizes a compile failure.
 const transformCache = new Map<string, jsonata.Expression | null>();
 function compileTransform(expr: string): jsonata.Expression | null {
   if (transformCache.has(expr)) return transformCache.get(expr) ?? null;
@@ -1527,7 +1530,8 @@ function compileTransform(expr: string): jsonata.Expression | null {
   return compiled;
 }
 
-// Must stay equality-gated and fail-open so it can never hide real drift.
+// Fold only when the transform output exactly equals live; on any eval error return false so the
+// finding still surfaces.
 function matchesPropertyTransform(
   transformExpr: string,
   declaredValue: unknown,
@@ -1562,7 +1566,7 @@ function matchesPropertyTransform(
   return false;
 }
 
-// A `Ref` to a Parameter is always a string, so retry transforms with number/string coercion.
+// A `Ref` to a Number parameter resolves to a string, so retry with number/string coercion.
 function buildTransformScopes(
   declaredValue: unknown,
   parentObject: unknown,
@@ -1817,8 +1821,10 @@ export function classifyResource(
     region?: string;
     kmsAliasTargets?: Record<string, string>; // alias/aws -> target key id
     stackTags?: Record<string, string>;
-    // A missing id must surface: folding an arbitrary sg-id would hide a rogue SG.
+    // VPC-default security group ids, one per VPC. Undefined or empty means the prefetch is
+    // unavailable, so fail open (fold).
     defaultSgIds?: ReadonlySet<string>;
+    // Unlike defaultSgIds, a missing id must surface: folding it would hide a rogue security group.
     ebSgNamesById?: Readonly<Record<string, string>>;
     defaultSubnetIds?: ReadonlySet<string>;
     accountDefaults?: AccountDefaults;
@@ -1857,7 +1863,7 @@ export function classifyResource(
   const declaredForCompare = cloneDeepWithSymbols(declaredIn) as Record<string, unknown>;
   stripAsymmetricIdentityFields(declaredForCompare, liveForCompare);
   const keepLogDeliverySids = collectLogDeliverySids(declaredForCompare);
-  // A declared `AWSLogDelivery*` statement is the user's; only live-only ones are subtracted.
+  // Subtract propagated stack-level tags, but keep any tag key the resource itself declares.
   const live = subtractPropagatedStackTags(
     normalizeLiveModel(liveForCompare, schema, {
       oaiCanonicalIds: oaiMap,
@@ -1997,14 +2003,16 @@ export function classifyResource(
           Engine: declared['Engine'],
         }
       : undefined;
-  // Snapshot the writeOnly cluster-mode inputs before the strip.
+  // Snapshot the writeOnly SourceDBInstanceIdentifier before the strip; the read-replica derived
+  // defaults key on it.
   const rdsReplicaSourceId =
     resourceType === 'AWS::RDS::DBInstance' &&
     typeof declared['SourceDBInstanceIdentifier'] === 'string' &&
     declared['SourceDBInstanceIdentifier'] !== ''
       ? (declared['SourceDBInstanceIdentifier'] as string)
       : undefined;
-  // Snapshot the writeOnly source id before the strip.
+  // Keep a pre-strip copy: restore-source keys are writeOnly and MEANINGFUL_WHEN_OFF predicates
+  // read them.
   const declaredPreStrip = { ...declared };
   deepStripPaths(declared, schema.writeOnlyPaths);
   if (
@@ -2032,6 +2040,7 @@ export function classifyResource(
     }
   }
 
+  // Do not filter when sibling names are 'unresolved': that could hide rogue inline policies.
   const sibling = resource.siblingPolicyNames;
   if (sibling !== undefined && sibling !== 'unresolved' && Array.isArray(live.Policies)) {
     const names = new Set<unknown>(sibling);
@@ -2040,7 +2049,6 @@ export function classifyResource(
     );
   }
 
-  // With 'unresolved' sibling names, do not filter: dropping live Policies would hide rogue ones.
   let knownDef = KNOWN_DEFAULTS[resourceType] ?? {};
   if (resourceType === 'AWS::IAM::AccessKey') {
     knownDef = { ...knownDef, Status: 'Active' };
@@ -2490,8 +2498,8 @@ export function classifyResource(
       glueIcebergManagedParamsAtDefault(resourceType, schemaPath, value, declared);
     const tier = atDefault
       ? 'atDefault'
-      : // A managed-key path folds only for the AWS-managed key; a swapped-in CMK or unresolved
-        // alias must surface.
+      : // A generated path folds only when the value echoes a physical-id segment; a custom value
+        // must surface.
         (generatedPaths.includes(schemaPath) && isPhysicalIdSegment(value, physicalId)) ||
           (generatedNestedPaths?.has(schemaPath) &&
             !(schemaPath in knownDefPaths) &&
@@ -2567,12 +2575,12 @@ export function classifyResource(
           resourceType,
           path: k,
           note: 'supplement read failed — property unverifiable (grant the missing read permission)',
-          readFailed: true, // `--strict` fails on a failed read.
+          readFailed: true,
         });
         continue;
       }
-      // AWS omits emptied sub-configs, so a declared non-empty collection absent from live is a
-      // removal, not a readGap.
+      // AWS omits emptied sub-configs, so an absent declared non-empty collection is a removal,
+      // except READGAP_COLLECTION_PATHS entries AWS never returns.
       const isNonEmptyCollection =
         (Array.isArray(v) && v.length > 0) ||
         (v !== null && typeof v === 'object' && Object.keys(v as object).length > 0);
@@ -3156,7 +3164,8 @@ export function classifyResource(
       continue;
     }
     if (resourceType === 'AWS::EC2::ClientVpnEndpoint' && k === 'VpcId' && typeof v === 'string') {
-      // `null` is meaningful, so test for undefined rather than using `??`.
+      // `null` is meaningful (fail-open fold), so probe key presence with `in`; `??` would skip
+      // past it.
       const vpcMap = opts.siblingClientVpnEndpointVpcs;
       const derived =
         vpcMap === undefined

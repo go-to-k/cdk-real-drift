@@ -53,7 +53,8 @@ export function classifyReadAccountMismatch(
 }
 
 export interface AccountGate {
-  // Call before the gather, so the wrong account is never read.
+  // Call before the gather to skip a proven mismatch. An unresolved caller account still proceeds,
+  // so postRead is always required too.
   preRead: (declaredAccount: string | undefined, region: string) => Promise<AccountMismatch>;
   // Call after the gather, before anything consumes the live state.
   postRead: (declaredAccount: string | undefined, readAccountId: string) => AccountMismatch;

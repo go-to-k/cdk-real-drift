@@ -904,7 +904,8 @@ export async function revertStack(p: RevertStackParams): Promise<RevertOutcome> 
   } = p;
   const out = p.json ? () => {} : console.log;
   let worst = 0;
-  // Narrow to the picked findings only AFTER applyBaseline has reconciled the full set.
+  // Without a prompt (--yes or non-TTY), removing undeclared values requires --remove-unrecorded;
+  // interactively, the unselected REMOVE rows are the consent.
   const includeRemovals = includeUnrecordedRemovals(removeUnrecorded, interactive, yes);
   const baselineOpts = revertBaselineOpts(gathered.desired);
   const reconciled = applyIgnores(

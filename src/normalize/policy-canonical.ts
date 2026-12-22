@@ -79,8 +79,8 @@ function canonicalizeStatement(s: unknown): unknown {
   return out;
 }
 
-// Subtract AWS-appended log-delivery statements only in the exact safe shape; a broader grant or
-// missing source condition must surface as drift.
+// Subtract AWS-appended log-delivery statements only with these actions and a source condition key;
+// Resource and condition values vary per deployment and are not checked.
 const AWS_LOG_DELIVERY_ALLOWED_ACTIONS = new Set([
   's3:PutObject',
   's3:GetBucketAcl',
@@ -157,7 +157,6 @@ function normalizeAccountPrincipal(v: unknown): unknown {
 // Fill Version only when all keys are policy grammar: some resource models
 // (AWS::Events::EventBusPolicy) merely have a Statement key.
 const POLICY_GRAMMAR_KEYS = new Set(['Version', 'Id', 'Statement']);
-// IAM treats an absent Version as 2008-10-17.
 const IAM_DEFAULT_POLICY_VERSION = '2008-10-17';
 
 export function canonicalizePolicy(

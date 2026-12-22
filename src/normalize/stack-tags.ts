@@ -1,4 +1,3 @@
-// Includes keys declared in EC2 TagSpecifications.
 export const declaredTagKeys = (declared: unknown): ReadonlySet<string> => {
   const out = new Set<string>();
   const collect = (tags: unknown) => {

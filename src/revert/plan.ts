@@ -59,8 +59,8 @@ const WRITEONLY_REINCLUDE_SKIP: Record<string, readonly string[]> = {
   'AWS::Lambda::Function': ['Code'],
 };
 
-// Readable via SDK but dropped by CC update: re-include the LIVE value, never declared. Never add
-// a create-only prop (empty-schema fallback).
+// SDK-readable but dropped by CC update: re-include the LIVE value, or the declared one if a
+// selected sdk item reverts the prop. Never add a create-only prop.
 const WRITEONLY_REINCLUDE_OVERRIDE_READABLE: Record<string, readonly string[]> = {
   'AWS::ECS::Service': ['VolumeConfigurations'],
 };
@@ -97,8 +97,9 @@ const CC_REVERTABLE_DESPITE_READ_OVERRIDE = new Set<string>([
 // KNOWN_DEFAULTS fold needs an entry.
 export const REVERT_SET_DEFAULT_PATHS = new Set<string>([
   'AWS::ElastiCache::ServerlessCache\0Description',
-  // Reverting EndDateType=unlimited is rejected unless the same patch also removes EndDate.
   'AWS::EC2::CapacityReservation\0InstanceMatchCriteria',
+  // Writing EndDateType=unlimited is rejected while the model still carries EndDate, so the same
+  // patch must also remove EndDate.
   'AWS::EC2::CapacityReservation\0EndDateType',
   'AWS::CodeDeploy::DeploymentGroup\0DeploymentConfigName',
   'AWS::CodeDeploy::DeploymentGroup\0DeploymentStyle',
@@ -195,9 +196,8 @@ export const REVERT_SET_DEFAULT_PATHS = new Set<string>([
   'AWS::ApiGatewayV2::Api\0DisableExecuteApiEndpoint',
   'AWS::ApiGatewayV2::Route\0AuthorizationType',
   'AWS::Kinesis::Stream\0RetentionPeriodHours',
-  // CompositeAlarm ActionsEnabled: CC ignores even an explicit `add`, so it must route to the SDK
-  // writer.
   'AWS::ECS::Cluster\0ClusterSettings',
+  // CC ignores even an explicit `add` here, so it must route to the SDK writer.
   'AWS::CloudWatch::CompositeAlarm\0ActionsEnabled',
   'AWS::ApiGateway::RestApi\0ApiKeySourceType',
   'AWS::Glue::Crawler\0SchemaChangePolicy',
@@ -290,7 +290,8 @@ export interface PatchOp {
   op: 'add' | 'remove';
   path: string;
   value?: unknown;
-  // Current live value, for per-entry SDK writers. Never serialized to Cloud Control.
+  // Normalized live value, for per-entry SDK writers. Cloud Control gets it only as the fallback
+  // `test` value of an indexed path.
   prior?: unknown;
   attributeKey?: string;
   // CC patch plumbing, not user intent: never a selectable row and never sent without a real op.
@@ -541,8 +542,10 @@ export interface RevertOptions {
   // Sibling-declared SG rules, by SG id: merge into the whole-array revert or it deletes them.
   siblingSgRules?: Record<string, { ingress: unknown[]; egress: unknown[] }>;
   liveByLogical?: Map<string, Record<string, unknown>>;
-  // Gather model (keeps write-only values) for derived defaults and the companion-removes guard.
+  // Deploy identity for resolving CONTEXT_ARN_DEFAULTS placeholders; when absent, the revert falls
+  // back to a bare `remove`.
   identity?: { accountId?: string; region?: string };
+  // Must return the pre-strip declared model: derived defaults need its write-only inputs.
   declaredForLogical?: (logicalId: string) => Record<string, unknown> | undefined;
   // Full findings before selection: atomic groups are judged on these.
   fullFindings?: readonly Finding[];
@@ -1263,7 +1266,6 @@ function revertOp(
   };
 }
 
-// CC update drops write-only props absent from the patch, so re-include declared ones.
 function valueAtDottedPath(model: Record<string, unknown>, path: string): unknown {
   let node: unknown = model;
   for (const seg of path.split('.')) {
@@ -1273,6 +1275,7 @@ function valueAtDottedPath(model: Record<string, unknown>, path: string): unknow
   return node;
 }
 
+// CC update drops write-only props absent from the patch, so re-include declared ones.
 export function writeOnlyReincludeOps(
   declared: Record<string, unknown> | undefined,
   schema: SchemaInfo | undefined,
@@ -1322,10 +1325,10 @@ export function writeOnlyReincludeOps(
   return ops;
 }
 
-// A `/Tags` revert must keep live `aws:*` tags, or AWS rejects the untag.
 function asTagList(v: unknown): unknown[] {
   return Array.isArray(v) ? v : [];
 }
+// A `/Tags` revert must keep live `aws:*` tags, or AWS rejects the untag.
 function preserveManagedTags(op: PatchOp, pointer: string, liveTags: unknown): PatchOp {
   if (liveTags !== null && typeof liveTags === 'object' && !Array.isArray(liveTags)) {
     const managedMap = Object.fromEntries(
@@ -1469,8 +1472,8 @@ export function rawValueAtPointer(model: Record<string, unknown>, pointer: strin
 }
 
 /**
- * Index-bearing pointers get a `test` op against the RAW live model so a shifted array fails
- * closed.
+ * Indexed ops with a `prior` get a `test` so a shifted array fails closed. Test the RAW live value:
+ * `prior` is normalized, and Cloud Control can reject it.
  */
 export function toPatchDocument(
   item: RevertItem,

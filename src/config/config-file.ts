@@ -312,16 +312,14 @@ function pathMatches(pattern: string, target: string, wholeResource = false): bo
   return false;
 }
 
-/**
- * Never ignore `deleted`; coverage gaps are only acknowledged (never re-tagged) so they stay
- * reported.
- */
 export interface IgnoreScope {
   stackName: string;
   accountId: string;
   region: string;
 }
 
+// Never ignore `deleted`; coverage gaps are only acknowledged (never re-tagged) so they stay
+// reported.
 export function applyIgnores(
   findings: Finding[],
   scope: IgnoreScope,

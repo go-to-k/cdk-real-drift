@@ -1629,7 +1629,8 @@ const writeConfigConfigurationRecorder: SdkWriter = async (ctx, ops) => {
     const excl = rg.ExclusionByResourceTypes as Record<string, unknown> | undefined;
     if (excl && Array.isArray(excl.ResourceTypes) && excl.ResourceTypes.length > 0)
       group.exclusionByResourceTypes = { resourceTypes: excl.ResourceTypes as ResourceType[] };
-    // RecordingStrategy is intentionally omitted: AWS derives it and rejects an inconsistent one.
+    // RecordingStrategy is intentionally omitted: AWS re-derives it from the recording group
+    // above.
     recorder.recordingGroup = group;
   }
   const rm = desired.RecordingMode as Record<string, unknown> | undefined;
@@ -1755,8 +1756,8 @@ const APIGW_METHOD_KNOB =
   /^Integration\.(PassthroughBehavior|ContentHandling|TimeoutInMillis)$|^Integration\.IntegrationResponses\[[^\]]+\]\.(SelectionPattern|ContentHandling)$|^MethodResponses\[[^\]]+\]\.ResponseModels$/;
 export const isApiGatewayMethodKnobPath = (path: string): boolean => APIGW_METHOD_KNOB.test(path);
 
-// API Gateway rejects `remove` for these integration knobs, so reset with `replace`; "" is the
-// cleared state.
+// API Gateway rejects `remove` for these integration knobs: `replace` with the AWS default, or
+// with "" to clear ContentHandling / SelectionPattern.
 const APIGW_KNOB_RESET: Record<string, { patchPath: string; resetTo: string }> = {
   PassthroughBehavior: { patchPath: '/passthroughBehavior', resetTo: 'WHEN_NO_MATCH' },
   TimeoutInMillis: { patchPath: '/timeoutInMillis', resetTo: '29000' },
@@ -2726,7 +2727,6 @@ const writeKinesisVideoStreamRetention: SdkWriter = async (ctx, ops) => {
   const version = desc.StreamInfo?.Version;
   if (version === undefined) throw new Error(`cannot resolve stream version for ${id}`);
   if (target === current) return;
-  // UpdateDataRetention takes a delta in hours, not the absolute value.
   await kv.send(
     new UpdateDataRetentionCommand({
       ...kvsStreamRef(id),
@@ -3270,7 +3270,7 @@ const deleteRoute53RecordSet: SdkDeleter = async (ctx) => {
   );
 };
 
-// An empty Policy removes an SQS queue policy.
+// CC has no usable delete for an out-of-band queue policy; setting an empty Policy removes it.
 const deleteSqsQueuePolicy: SdkDeleter = async (ctx) => {
   await new SQSClient({ region: ctx.region, ...CLIENT_TIMEOUTS }).send(
     new SetQueueAttributesCommand({ QueueUrl: ctx.physicalId, Attributes: { Policy: '' } })

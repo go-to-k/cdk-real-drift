@@ -71,8 +71,8 @@ export function stripCcApiAwsManagedFields(
   return stripWalk(awsProps, freeFormSeed) as Record<string, unknown>;
 }
 
-// The free-form flag is sticky down the subtree. Timestamp name match stays anchored so user
-// fields are never stripped.
+// Keep this match anchored so a field that merely contains a time word (UpdateTimeout, StartTime)
+// is not stripped.
 const MANAGED_TIMESTAMP_NAME =
   /^(creation|created|create|lastmodified|lastupdated|lastupdate|modification|modified|updated|update)(date|time|timestamp|at)$/;
 function isManagedTimestampName(key: string): boolean {

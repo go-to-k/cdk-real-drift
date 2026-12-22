@@ -25,7 +25,8 @@ export function makeStyle(c: ReturnType<typeof pc.createColors>): Style {
     driftTier: (s) => c.bold(c.red(s)),
     undeclaredTier: (s) => c.bold(c.yellow(s)),
     infoTier: c.dim,
-    // No dim for text meant to be read: it is unreadable on dark terminals.
+    // Keep notes in the terminal's default foreground, with no dim or fixed color, so they stay
+    // legible on any theme.
     note: (s) => s,
     clean: (s) => c.bold(c.green(s)),
     drift: (s) => c.bold(c.red(s)),

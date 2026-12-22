@@ -147,7 +147,7 @@ async function recomputeExit(p: ResolveParams, resolvedKeys: Set<string>): Promi
   return remainingDeclared > 0 ? 1 : 0;
 }
 
-/** awsMutated is terminal: findings are stale after an AWS write and AWS is not re-read. */
+/** awsMutated ends the menu: the loop never re-gathers, so findings are stale after a write. */
 interface SubResult {
   exit: number;
   awsMutated: boolean;
@@ -395,8 +395,8 @@ async function perFinding(p: ResolveParams, decidable: Finding[]): Promise<SubRe
   if (groups.record.length + groups.ignore.length + groups.revert.length === 0)
     return { exit: p.code, awsMutated: false };
 
-  // Ignore must run before record, and record needs the reloaded config, or ignored values block
-  // snapshot completeness.
+  // Ignore must run before record, and record needs the reloaded config, so newly ignored,
+  // unrecorded values demote snapshot completeness.
   if (groups.ignore.length > 0) {
     await ignoreStack({
       stackName: p.stackName,

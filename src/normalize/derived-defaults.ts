@@ -70,8 +70,8 @@ export function ecsDaemonDerivedMinimumHealthyPercent(
   return schedulingStrategy === 'DAEMON' ? 0 : undefined;
 }
 
-// A bare `remove` fails: CC's patch echoes DesiredCount, which ECS rejects for DAEMON, so write
-// the whole object.
+// A bare `remove` fails: CC's model echoes DesiredCount, which ECS rejects for DAEMON. Write this
+// object; REVERT_COMPANION_REMOVES drops the echo.
 export function ecsDaemonDerivedDeploymentConfiguration(
   schedulingStrategy: unknown
 ): Record<string, unknown> | undefined {

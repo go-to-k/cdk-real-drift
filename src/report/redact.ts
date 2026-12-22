@@ -39,8 +39,8 @@ const maskMapValues = (value: unknown): unknown => {
   return maskPlaceholder(value);
 };
 
-// Container matchers handle a finding at an ancestor of the secret; never whole-mask a matching
-// container.
+// Container matchers handle a finding at an ancestor of the secret: mask only the secret sub-tree,
+// and return a non-matching shape unchanged, never whole-masked.
 
 const maskEnvironmentContainer = (value: unknown): unknown => {
   if (value && typeof value === 'object' && !Array.isArray(value) && 'Variables' in value) {

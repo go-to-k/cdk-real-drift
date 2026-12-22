@@ -1,5 +1,5 @@
-// Read path only: write clients take the timeouts but never this adaptive retry, since writes are
-// not idempotent.
+// READ_RETRY is for read clients only: write clients take the shared timeouts but never the
+// adaptive retry, since writes are not idempotent.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   createCredentialChain,

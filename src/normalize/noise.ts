@@ -76,8 +76,8 @@ export const KNOWN_DEFAULTS: Record<string, Record<string, unknown>> = {
     ConnectionSettings: { IdleTimeout: 60 },
     ConnectionDrainingPolicy: { Enabled: false, Timeout: 300 },
   },
-  // S3 versioning and acceleration can never return to never-enabled: Suspended is the off state,
-  // and a revert "remove" lands there.
+  // S3 versioning can never return to never-enabled: Suspended is the off state, and a revert
+  // "remove" lands there, so without this pin it never converges.
   'AWS::S3::Bucket': {
     VersioningConfiguration: { Status: 'Suspended' },
     AccelerateConfiguration: { AccelerationStatus: 'Suspended' },
@@ -178,7 +178,6 @@ export const KNOWN_DEFAULTS: Record<string, Record<string, unknown>> = {
     Timeout: 3,
   },
   'AWS::Lambda::Url': { InvokeMode: 'BUFFERED' },
-  // -1 is the AWS "infinite" default (retry forever / no record-age cap).
   'AWS::Lambda::EventSourceMapping': {
     MaximumRetryAttempts: -1,
     MaximumRecordAgeInSeconds: -1,
@@ -1920,8 +1919,8 @@ export const VALUE_INDEPENDENT_DEFAULT_TOPLEVEL_PATHS: Record<string, ReadonlySe
   ]),
   'AWS::ApiGateway::Authorizer': new Set(['AuthType']),
   'AWS::GuardDuty::Filter': new Set(['Rank']),
-  // Do not add GuardDuty Features (hides disables). RDS EngineLifecycleSupport is underivable:
-  // restore resets ClusterCreateTime.
+  // Do not add GuardDuty Detector Features here: a value-independent fold hides an out-of-band
+  // disable. classify.ts gates it on Status.
   'AWS::DMS::Endpoint': new Set(['KmsKeyId']),
   'AWS::DMS::ReplicationInstance': new Set([
     'EngineVersion',
@@ -1971,7 +1970,7 @@ export const VALUE_INDEPENDENT_DEFAULT_TOPLEVEL_PATHS: Record<string, ReadonlySe
     'KmsKeyId',
   ]),
   'AWS::DocDB::DBInstance': new Set(['PreferredMaintenanceWindow']),
-  // Neptune VpcSecurityGroupIds is deliberately not folded: it can be swapped out of band.
+  // Neptune VpcSecurityGroupIds is mutable, so it is not listed here (derive-gated in classify).
   'AWS::Neptune::DBCluster': new Set([
     'PreferredMaintenanceWindow',
     'PreferredBackupWindow',
@@ -2003,8 +2002,8 @@ export const VALUE_INDEPENDENT_DEFAULT_TOPLEVEL_PATHS: Record<string, ReadonlySe
   'AWS::EC2::InstanceConnectEndpoint': new Set(['SecurityGroupIds']),
   'AWS::EC2::EIPAssociation': new Set(['PrivateIpAddress', 'EIP']),
   'AWS::EC2::CapacityReservation': new Set(['AvailabilityZoneId']),
-  // Only create-only or identifier values. SecurityGroupIds and NetworkInterfaces stay unfolded to
-  // detect out-of-band changes.
+  // Do not list SecurityGroupIds or NetworkInterfaces: classify gates them so SG swaps and extra
+  // interfaces surface.
   'AWS::EC2::Instance': new Set([
     'PrivateIpAddress',
     'CpuOptions',
@@ -2027,8 +2026,8 @@ export const VALUE_INDEPENDENT_DEFAULT_TOPLEVEL_PATHS: Record<string, ReadonlySe
   'AWS::EC2::VPCEndpoint': new Set(['ServiceRegion', 'DnsOptions']),
   'AWS::EC2::VPCPeeringConnection': new Set(['PeerRegion']),
   'AWS::EC2::VPCCidrBlock': new Set(['Ipv6CidrBlock', 'Ipv6CidrBlockNetworkBorderGroup']),
-  // TGW default route table ids are swappable out of band despite the schema: do not list them
-  // (cross-field gated in classify).
+  // Do not list the TransitGateway default route table ids: they can be swapped out of band, so
+  // classify folds them only while both ids are equal.
   'AWS::Grafana::Workspace': new Set(['GrafanaVersion']),
   'AWS::Bedrock::AgentAlias': new Set(['RoutingConfiguration']),
   'AWS::AppSync::ApiKey': new Set(['Expires']),
@@ -2500,7 +2499,8 @@ export const BOOLEAN_PARAM_MAP_PATHS: Record<string, ReadonlySet<string>> = {
 };
 const BOOL_TRUE_TOKENS = new Set(['on', '1', 'true']);
 const BOOL_FALSE_TOKENS = new Set(['off', '0', 'false']);
-// RDS reads boolean parameters declared as ON/OFF back as 1/0.
+// Callers must scope this to boolean-capable parameter maps: on/off, 1/0 and true/false match by
+// truthiness.
 export function isBooleanTokenEquivalent(a: unknown, b: unknown): boolean {
   const tok = (v: unknown): 'true' | 'false' | undefined => {
     const s =
@@ -2921,8 +2921,8 @@ export function canonicalizeIdArraysDeep(v: unknown): unknown {
   return v;
 }
 
-// EC2 and Route53 echo IPv6 in RFC 5952 form. The strict parse makes this safe to apply to every
-// string.
+// Keep this parse strict: the IPv6 canonicalizers run on every string in the model, so a looser
+// parse would rewrite non-IPv6 values.
 
 function parseIpv6Groups(addr: string): number[] | undefined {
   if (addr.includes('.')) return undefined;
@@ -3186,8 +3186,8 @@ export const UNORDERED_OBJECT_ARRAY_PROPS: Record<string, ReadonlySet<string>> =
   'AWS::ElastiCache::CacheCluster': new Set(['LogDeliveryConfigurations']),
   'AWS::ElastiCache::ReplicationGroup': new Set(['LogDeliveryConfigurations']),
   'AWS::WAFv2::LoggingConfiguration': new Set(['RedactedFields']),
-  // Sort on identity first, else a change to another field misaligns elements and reports false
-  // drift.
+  // AWS returns these entries reordered after an out-of-band modify, and `Cidr` is not in
+  // IDENTITY_FIELDS, so they need this opt-in.
   'AWS::EC2::PrefixList': new Set(['Entries']),
 };
 
