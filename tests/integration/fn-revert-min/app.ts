@@ -1,10 +1,3 @@
-// CDK app for the cdk-real-drift fn-revert-min DETECTION (false-negative)
-// integration test. Two probes driven by verify.sh:
-// - AWS::SQS::Queue with a declared MUTABLE VisibilityTimeout: the standard
-//   out-of-band-mutate -> detect -> revert -> clean cycle (declared loop).
-// - AWS::DMS::Endpoint minimal: after `record`, an out-of-band SslMode
-//   hardening must RE-SURFACE — live proof that the #1490 KNOWN_DEFAULTS fold
-//   is equality-gated (folds only the "none" default, not any value).
 import { App, Stack, Tags } from "aws-cdk-lib";
 import { CfnEndpoint } from "aws-cdk-lib/aws-dms";
 import { CfnQueue } from "aws-cdk-lib/aws-sqs";
@@ -17,8 +10,7 @@ new CfnQueue(stack, "HuntQueue", {
   visibilityTimeout: 45,
 });
 
-// postgres, not mysql: the out-of-band mutation flips SslMode to "require",
-// which DMS supports certificate-free for postgres only (mysql rejects it).
+// Must be postgres: verify.sh sets SslMode "require", which DMS rejects for mysql without a cert.
 new CfnEndpoint(stack, "HuntDmsEndpoint", {
   endpointIdentifier: "cdkrd-hunt-fn-dms-ep",
   endpointType: "source",

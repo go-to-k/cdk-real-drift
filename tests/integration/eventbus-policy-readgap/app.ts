@@ -1,9 +1,3 @@
-// CDK app for the cdk-real-drift Events EventBusPolicy read-gap (false-negative)
-// integration test. AWS::Events::EventBusPolicy has a COMPOSITE primaryIdentifier
-// [EventBusName, StatementId] but the CFn physical id (Ref) is only the child
-// StatementId, so a bare Cloud Control GetResource is rejected and the policy is
-// silently `skipped` — an out-of-band change to who may PutEvents is then INVISIBLE
-// (a missed detection). This fixture confirms the gap and pins the fix.
 import { App, Stack, type StackProps } from 'aws-cdk-lib';
 import { CfnEventBus, CfnEventBusPolicy } from 'aws-cdk-lib/aws-events';
 import type { Construct } from 'constructs';

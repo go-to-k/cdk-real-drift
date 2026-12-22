@@ -1,10 +1,3 @@
-// CDK app for the cdk-real-drift Lambda CodeSigningConfig false-positive test.
-// AWS::Lambda::CodeSigningConfig is the common way to enforce signed Lambda code.
-// It carries an AllowedPublishers.SigningProfileVersionArns array plus a
-// CodeSigningPolicies block whose UntrustedArtifactOnDeployment defaults to "Warn"
-// when omitted — exactly the kind of service default cdkrd must fold without a
-// false positive. A freshly deployed + recorded config with NO out-of-band change
-// MUST report CLEAN.
 import { App, Stack } from "aws-cdk-lib";
 import { CfnSigningProfile } from "aws-cdk-lib/aws-signer";
 import { CfnCodeSigningConfig } from "aws-cdk-lib/aws-lambda";

@@ -1,11 +1,4 @@
-// CDK app for the cdk-real-drift sagemaker-epc-min false-positive integration
-// test. BAREST-possible SageMaker EndpointConfig — its SDK override reader has
-// ZERO corpus cases and ZERO fixtures, so the barest first-run path
-// (undeclared InitialVariantWeight and friends) has never been exercised live.
-// The Model is metadata-only (no Endpoint is created, so nothing is billed and
-// the container image is never pulled). The image URI is the us-east-1 AWS
-// scikit-learn DLC, so this fixture is pinned to us-east-1.
-// A first `check` (pre-record) must show ZERO [Potential Drift].
+// The image URI is region-specific, so this fixture is pinned to us-east-1.
 import { App, Stack, Tags } from "aws-cdk-lib";
 import { Role, ServicePrincipal } from "aws-cdk-lib/aws-iam";
 import { CfnEndpointConfig, CfnModel } from "aws-cdk-lib/aws-sagemaker";

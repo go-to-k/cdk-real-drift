@@ -1,18 +1,4 @@
 #!/usr/bin/env bash
-# cdk-real-drift `added` integ test for ECS (the TWELFTH CHILD_ENUMERATORS member).
-#   deploy fixture (minimal VPC + ECS cluster + Fargate task def + a CDK service) ->
-#      record -> CLEAN
-#   -> create-service an undeclared service on the SAME cluster out of band -> check
-#      reports the service under [Potential Drift] and is NOT drift (exit 0) -> `record`
-#      snapshots it (proves CC GetResource + normalize for AWS::ECS::Service) -> CLEAN
-#   -> add ANOTHER out-of-band service -> `revert --remove-unrecorded` DELETES it via Cloud
-#      Control DeleteResource -> check CLEAN -> destroy.
-# `cdk drift` / CFn drift detection miss this (template-only). A cleanup trap force-deletes
-# the out-of-band services off the cluster FIRST (else they block the cluster's deletion ->
-# the stack goes DELETE_FAILED) and then destroys the stack even on failure.
-#
-# Requires: AWS credentials, a bootstrapped account (CDKToolkit).
-# Usage:  cd tests/integration/ecs-service-added && npm install && bash verify.sh
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
@@ -31,11 +17,8 @@ stack_resource() { # $1 = ResourceType -> echoes the first PhysicalResourceId
 
 cleanup() {
   echo "--- cleanup ---"
-  # An out-of-band service we recorded (but did not revert) lingers on the cluster and
-  # BLOCKS the cluster's deletion (CFn cannot delete a cluster that still has active
-  # services) -> the stack goes DELETE_FAILED, and delstack only sees STACK members, not a
-  # stack-external service running on a member cluster. So force-delete any out-of-band
-  # services (the cdkrd-integ-oob-* ones) off the cluster FIRST.
+  # Out-of-band services block cluster deletion and delstack cannot see them, so force-delete them
+  # first.
   local cluster
   cluster="$(stack_resource 'AWS::ECS::Cluster')"
   if [ -n "$cluster" ] && [ "$cluster" != "None" ]; then
@@ -77,7 +60,6 @@ echo "=== check should be CLEAN (declared service NOT flagged) ==="
 $CLI check "$STACK" --region "$REGION" --fail
 [ $? -eq 0 ] || fail "expected CLEAN (exit 0) right after record"
 
-# Resolve the pieces needed to inject an out-of-band service into the cluster.
 CLUSTER="$(stack_resource 'AWS::ECS::Cluster')"
 [ -n "$CLUSTER" ] && [ "$CLUSTER" != "None" ] || fail "could not resolve cluster name"
 TASKDEF="$(stack_resource 'AWS::ECS::TaskDefinition')"
@@ -88,7 +70,6 @@ VPC="$(stack_resource 'AWS::EC2::VPC')"
 [ -n "$VPC" ] && [ "$VPC" != "None" ] || fail "could not resolve VPC id"
 SG="$(stack_resource 'AWS::EC2::SecurityGroup')"
 if [ -z "$SG" ] || [ "$SG" = "None" ]; then
-  # No stack SG (the FargateService may reuse the VPC default SG): use the VPC default SG.
   SG="$(aws ec2 describe-security-groups --region "$REGION" \
     --filters "Name=vpc-id,Values=$VPC" "Name=group-name,Values=default" \
     --query 'SecurityGroups[0].GroupId' --output text 2>/dev/null)"

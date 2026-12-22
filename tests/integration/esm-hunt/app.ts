@@ -1,15 +1,3 @@
-// False-positive probe (real AWS): Lambda EventSourceMapping with the two
-// STREAM sources that have zero fixture coverage — every existing ESM fixture
-// is SQS or self-managed Kafka:
-// - DynamoDB Streams source (barest: FunctionName + EventSourceArn +
-//   StartingPosition) — surfaces the stream-source default family
-//   (BatchSize=100, MaximumBatchingWindowInSeconds, BisectBatchOnFunctionError,
-//   ParallelizationFactor, MaximumRecordAgeInSeconds, MaximumRetryAttempts,
-//   TumblingWindowInSeconds, DestinationConfig, FilterCriteria).
-// - Kinesis source (same barest required set, its own default surface).
-// Nothing bills while idle beyond one provisioned Kinesis shard (~$0.015/h);
-// the streams have no producers so the function never invokes.
-// A first `check` (pre-record) must show ZERO [Potential Drift].
 import { App, Stack, Tags } from "aws-cdk-lib";
 import { AttributeType, CfnTable, StreamViewType } from "aws-cdk-lib/aws-dynamodb";
 import { PolicyStatement, Role, ServicePrincipal } from "aws-cdk-lib/aws-iam";
@@ -20,7 +8,6 @@ const app = new App();
 Tags.of(app).add("cdkrd:ephemeral", "1");
 const stack = new Stack(app, "CdkrdHunt0714Esm");
 
-// --- stream sources, barest ---
 const table = new CfnTable(stack, "HuntEsmTable", {
   keySchema: [{ attributeName: "pk", keyType: "HASH" }],
   attributeDefinitions: [{ attributeName: "pk", attributeType: AttributeType.STRING }],
@@ -31,11 +18,10 @@ const kstream = new CfnStream(stack, "HuntEsmStream", {
   shardCount: 1,
 });
 
-// --- consumer function (barest zip) ---
 const role = new Role(stack, "HuntEsmRole", {
   assumedBy: new ServicePrincipal("lambda.amazonaws.com"),
 });
-// ESM creation validates the role can read the source stream.
+// ESM creation validates that the role can read the source stream.
 role.addToPolicy(
   new PolicyStatement({
     actions: [
@@ -62,7 +48,6 @@ const fn = new CfnFunction(stack, "HuntEsmFn", {
 });
 fn.node.addDependency(role.node.defaultChild!);
 
-// --- the two uncovered ESM variants, barest ---
 const ddbEsm = new CfnEventSourceMapping(stack, "HuntDdbEsm", {
   functionName: fn.ref,
   eventSourceArn: table.attrStreamArn,

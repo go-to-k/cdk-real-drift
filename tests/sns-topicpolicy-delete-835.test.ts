@@ -1,13 +1,3 @@
-// #835 — reverting an `added` AWS::SNS::TopicPolicy (an out-of-band `set-topic-attributes
-// Policy=…` on a topic with no declared TopicPolicy, surfaced by the SNS child enumerator)
-// must route through the SNS SetTopicAttributes API, NOT Cloud Control DeleteResource: the
-// TopicPolicy CC primaryIdentifier is a service-generated `Id` an out-of-band policy never
-// produces, so a CC delete keyed on the topic ARN would fail. The SDK deleter (SDK_DELETERS,
-// the delete analog of SDK_WRITERS — the #1312/#1386/#1431 type-specific SDK routing) does NOT
-// clear the policy (SNS REJECTS an empty Policy, verified live) — instead it RESTORES the
-// AWS-DEFAULT access policy every fresh topic carries, so a later `check` folds it and reports
-// CLEAN. The finding carries the TOPIC ARN as its physicalId, which IS the SetTopicAttributes
-// target and the source of the owner account for the rebuilt default.
 import { SetTopicAttributesCommand, SNSClient } from '@aws-sdk/client-sns';
 import { mockClient } from 'aws-sdk-client-mock';
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
@@ -34,8 +24,6 @@ describe('SDK_DELETERS[AWS::SNS::TopicPolicy] — SetTopicAttributes back to the
     const input = calls[0]!.args[0].input;
     expect(input.TopicArn).toBe(TARN);
     expect(input.AttributeName).toBe('Policy');
-    // The written policy is the AWS default: owner account parsed from the ARN, the eight
-    // default actions, Resource = the topic ARN, SourceOwner = the owner account.
     const written = JSON.parse(input.AttributeValue!);
     expect(written.Id).toBe('__default_policy_ID');
     expect(written.Statement[0].Sid).toBe('__default_statement_ID');

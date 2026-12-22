@@ -1,16 +1,4 @@
-// False-positive probe (real AWS): three common VARIANT axes with zero fixture
-// coverage in their barest form — a default is frequently a function of the
-// variant, so a variant never deployed is an unguarded fold gap (#1477 class):
-// - AWS::EFS::FileSystem One Zone (AvailabilityZoneName) — every existing EFS
-//   fixture is Regional; One Zone materializes AvailabilityZoneId and may
-//   default differently.
-// - AWS::SageMaker::EndpointConfig SERVERLESS variant (ServerlessConfig, no
-//   instanceType/count) — sagemaker-epc-min covers only the instance variant.
-// - AWS::KinesisFirehose::DeliveryStream HttpEndpointDestinationConfiguration
-//   (Datadog/Splunk-style) — every existing Firehose fixture is ExtendedS3.
-// Nothing here bills while idle (EPC/Model are metadata; Firehose DirectPut
-// with no producers; empty EFS). Pinned to us-east-1 (DLC image + AZ name).
-// A first `check` (pre-record) must show ZERO [Potential Drift].
+// Pinned to us-east-1 (DLC image and AZ name).
 import { App, RemovalPolicy, Stack, Tags } from "aws-cdk-lib";
 import { CfnFileSystem } from "aws-cdk-lib/aws-efs";
 import { PolicyStatement, Role, ServicePrincipal } from "aws-cdk-lib/aws-iam";
@@ -22,12 +10,10 @@ const app = new App();
 Tags.of(app).add("cdkrd:ephemeral", "1");
 const stack = new Stack(app, "CdkrdHunt0714Var2");
 
-// --- EFS One Zone, barest (no VPC needed; mount targets are what need one) ---
 new CfnFileSystem(stack, "HuntOneZoneFs", {
   availabilityZoneName: "us-east-1a",
 });
 
-// --- SageMaker serverless EndpointConfig, barest serverless variant ---
 const smRole = new Role(stack, "HuntSmRole", {
   assumedBy: new ServicePrincipal("sagemaker.amazonaws.com"),
 });
@@ -50,9 +36,7 @@ new CfnEndpointConfig(stack, "HuntServerlessEpc", {
   ],
 });
 
-// --- Firehose HTTP-endpoint destination, barest (S3 backup config is required) ---
-// No autoDeleteObjects: DirectPut with no producers never writes a byte, and
-// skipping it avoids the custom-resource Lambda + its orphan log group.
+// No autoDeleteObjects: nothing is ever written, and its custom resource would orphan a log group.
 const backupBucket = new Bucket(stack, "HuntFirehoseBackup", {
   removalPolicy: RemovalPolicy.DESTROY,
 });
@@ -68,10 +52,7 @@ fhRole.addToPolicy(
 new CfnDeliveryStream(stack, "HuntHttpFirehose", {
   httpEndpointDestinationConfiguration: {
     endpointConfiguration: {
-      // Firehose validates the URL shape at create (https, port 443/unspecified,
-      // real-looking domain — a `.invalid` TLD is REJECTED with "Invalid Url").
-      // example.com is reserved + resolvable; nothing is ever delivered (DirectPut,
-      // no producers), so no traffic reaches it.
+      // Firehose validates the URL at create and rejects a `.invalid` TLD; example.com passes.
       url: "https://example.com/cdkrd-hunt",
       name: "hunt-endpoint",
     },

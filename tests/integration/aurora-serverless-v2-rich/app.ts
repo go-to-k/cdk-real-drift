@@ -1,15 +1,3 @@
-// CDK app for the cdk-real-drift Aurora Serverless v2 false-positive integration test.
-// Aurora Serverless v2 (post-2023) is now a daily-driver RDS shape the corpus did not
-// cover. It declares normalization-prone properties whose live AWS form may differ:
-//   - ServerlessV2ScalingConfiguration { MinCapacity, MaxCapacity } — a nested object
-//     AWS may enrich (e.g. SecondsUntilAutoPause default) or fold.
-//   - EngineVersion declared partial ("8.0.mysql_aurora.3.08.x"-style) vs the concrete
-//     value AWS reads back (VERSION_PREFIX_PATHS territory).
-//   - EnableCloudwatchLogsExports (an unordered set) + a custom DB cluster parameter
-//     group. The two serverless-v2 instances (writer + reader) round-trip too.
-// A freshly deployed + recorded cluster with NO out-of-band change MUST report CLEAN.
-// NAT-free isolated subnets keep cost down; removalPolicy DESTROY + no deletion
-// protection keep teardown clean.
 import { App, Duration, RemovalPolicy, Stack } from "aws-cdk-lib";
 import { SubnetType, Vpc } from "aws-cdk-lib/aws-ec2";
 import {

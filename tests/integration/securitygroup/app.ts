@@ -1,8 +1,3 @@
-// CDK app for the cdk-real-drift SecurityGroup false-positive integration test (R88).
-// Tricky declared property: SecurityGroupIngress / SecurityGroupEgress — unordered
-// arrays of rule objects (AWS may return them in a different order than declared)
-// carrying CIDR strings. A minimal single-AZ VPC with no NAT keeps it cheap and
-// self-cleaning.
 import { App, Stack, Tags } from "aws-cdk-lib";
 import { Peer, Port, SecurityGroup, SubnetType, Vpc } from "aws-cdk-lib/aws-ec2";
 

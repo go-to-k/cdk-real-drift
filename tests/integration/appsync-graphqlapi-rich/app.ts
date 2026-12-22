@@ -1,12 +1,5 @@
-// CDK app for the cdk-real-drift appsync-graphqlapi-rich false-positive integration
-// test. The existing appsync-* fixtures only exercise the `added` tier (out-of-band
-// DataSources / Resolvers / Functions). This one stresses the property-RICH
-// GraphqlApi body a large fraction of CDK users deploy: X-Ray tracing, a default
-// API_KEY authorization with an auto-created key, and an additional IAM auth mode.
-// AWS folds the auth config into AdditionalAuthenticationProviders + its own defaults
-// — a clean `record`->`check` is a strong false-positive oracle. Field logging is
-// deliberately NOT enabled: AppSync would create a /aws/appsync/apis/<id> log group
-// outside the stack (an orphan the cdkrd-token sweep cannot reach).
+// Field logging stays off: AppSync would create a log group outside the stack that the sweep
+// misses.
 import { fileURLToPath } from "node:url";
 import { App, Duration, Expiration, Stack } from "aws-cdk-lib";
 import {

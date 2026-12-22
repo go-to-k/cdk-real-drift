@@ -1,17 +1,3 @@
-// CDK app for the cdk-real-drift Cognito attachment read-gap test.
-//
-// AWS::Cognito::UserPoolRiskConfigurationAttachment and
-// AWS::Cognito::UserPoolUICustomizationAttachment both have a COMPOSITE Cloud
-// Control primaryIdentifier [UserPoolId, ClientId], but their CloudFormation Ref
-// (physical id) is a synthetic string that is NEITHER segment nor the pipe form.
-// Without a CC_IDENTIFIER_ADAPTERS entry, Cloud Control GetResource rejects the
-// bare physical id with a ValidationException, so cdkrd silently SKIPS the
-// resource — any out-of-band drift on it is invisible (a false negative).
-//
-// This fixture deploys both attachments against a real user pool + client so the
-// read-gap can be reproduced (check shows skipped=) and the adapter fix verified
-// (check reads them; a freshly recorded stack is CLEAN; an out-of-band mutation is
-// detected).
 import { App, Stack } from "aws-cdk-lib";
 import {
   CfnUserPool,

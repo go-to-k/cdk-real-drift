@@ -1,9 +1,3 @@
-// CDK app for the cdk-real-drift AWS Backup false-positive test. A backup vault +
-// plan is the standard compliance/DR pattern. It exercises a BackupVault and a
-// BackupPlan whose nested BackupRules carry schedule expressions and a Lifecycle
-// (MoveToColdStorageAfterDays / DeleteAfterDays) — nested numeric/string config
-// AWS default-fills and re-serializes server-side. A freshly deployed + recorded
-// vault + plan with NO out-of-band change MUST report CLEAN.
 import { App, Duration, RemovalPolicy, Stack } from "aws-cdk-lib";
 import { BackupPlan, BackupPlanRule, BackupVault } from "aws-cdk-lib/aws-backup";
 import { Schedule } from "aws-cdk-lib/aws-events";

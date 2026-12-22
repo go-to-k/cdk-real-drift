@@ -1,15 +1,3 @@
-// CDK app for the cdk-real-drift stream-fifo-min false-positive integration
-// test. BAREST-possible configs of un-deployed VARIANT branches of everyday
-// types (a fold built from one variant proves nothing about the others):
-// - AWS::Kinesis::Stream ON_DEMAND: corpus only has PROVISIONED — on-demand
-//   omits ShardCount and may echo on-demand-specific defaults.
-// - AWS::SQS::Queue minimal FIFO: only FifoQueue declared — probes the
-//   DeduplicationScope / FifoThroughputLimit / FifoThroughputScope echoes.
-// - AWS::SQS::Queue full high-throughput FIFO: perMessageGroupId variant.
-// - AWS::ECS::TaskDefinition NetworkMode=host: register-only (no service,
-//   zero cost) — corpus covers only awsvpc and bridge.
-// - AWS::Events::Rule cron(): corpus covers EventPattern and rate() only.
-// A first `check` (pre-record) must show ZERO [Potential Drift].
 import { App, Stack, Tags } from "aws-cdk-lib";
 import { CfnTaskDefinition } from "aws-cdk-lib/aws-ecs";
 import { CfnRule } from "aws-cdk-lib/aws-events";

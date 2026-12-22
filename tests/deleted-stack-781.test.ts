@@ -1,16 +1,3 @@
-// #781: a stack DELETED out of band must not be indistinguishable from a
-// never-deployed one. `check` catches the DescribeStacks "does not exist" error and
-// today prints "not deployed yet — skipped" + exit 0 — so `check --fail` / `--strict`
-// wrongly stay green on a stack whose committed baseline PROVES it was once deployed.
-//
-// The fix probes `.cdkrd/baselines/` for a `<stackName>.<accountId>.<region>.json`
-// baseline in the REGION being checked (account wildcarded — the gone stack's account is
-// unknown without STS — but region IS known and must match, #942), matched
-// case-insensitively so it agrees with loadBaseline's readFile on macOS/Windows (#986).
-// If one exists → deleted-out-of-band drift → --fail (and --strict) exit 1. If none
-// exists → keep the benign skip + exit 0. This test drives the pure `hasBaselineForStack`
-// probe (filesystem-only, no AWS) plus `finalCheckExit`, mirroring the catch's exit math.
-
 import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts';
 import { mockClient } from 'aws-sdk-client-mock';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -28,11 +15,9 @@ const STACK = 'MyStack';
 const ACCOUNT = '111122223333';
 const REGION = 'us-east-1';
 
-// The exit the not-deployed catch computes for a stack whose baseline presence is
-// `baselinePresent`, given --fail / --strict. Mirrors check.ts's catch branch so the
-// test pins the exact exit-code contract without spinning up the whole AWS gather.
+// Must mirror the exit-code math of check.ts's not-deployed catch.
 function notDeployedExit(baselinePresent: boolean, fail: boolean, strict: boolean): number {
-  if (!baselinePresent) return 0; // "not deployed yet — skipped", worst untouched
+  if (!baselinePresent) return 0;
   return Math.max(finalCheckExit(1, fail), strict ? 1 : 0);
 }
 
@@ -76,42 +61,27 @@ describe('#781 deleted-out-of-band stack surfaces as drift, not a skip', () => {
     });
 
     it('matches across ANY account axis in this region (the gone stack account is unknown)', async () => {
-      // Recorded under a different account than any we could reconstruct — still proof the
-      // stack was deployed in THIS region, so account stays wildcarded and it must match.
       await writeBaseline(STACK, '999988887777', REGION);
       expect(hasBaselineForStack(STACK, REGION)).toBe(true);
     });
 
     it('#942: does NOT match a baseline recorded in a DIFFERENT region', async () => {
-      // Region-blind matching falsely reports a same-named stack that was never deployed in
-      // region B as "deleted out of band" merely because a baseline exists in region A.
       await writeBaseline(STACK, ACCOUNT, 'us-east-1');
-      expect(hasBaselineForStack(STACK, 'eu-west-1')).toBe(false); // wrong region → no match
-      expect(hasBaselineForStack(STACK, 'us-east-1')).toBe(true); // right region → match
+      expect(hasBaselineForStack(STACK, 'eu-west-1')).toBe(false);
+      expect(hasBaselineForStack(STACK, 'us-east-1')).toBe(true);
     });
 
     it('#986: matches a case-differing on-disk baseline (mirrors loadBaseline readFile)', async () => {
-      // `record` wrote `mystack.<acct>.<region>.json`; the stack is later checked as `MyStack`.
-      // On a case-insensitive FS both names resolve to ONE file, so `loadBaseline`'s readFile
-      // would open it — `hasBaselineForStack` must agree via a case-insensitive compare.
       await writeBaseline('mystack', ACCOUNT, REGION);
       expect(hasBaselineForStack('MyStack', REGION)).toBe(true);
     });
 
     it('#986: matches a baseline whose on-disk name differs only in CASE', async () => {
-      // On a case-insensitive FS (macOS/Windows) `mystack` and `MyStack` map to ONE
-      // baseline file; `loadBaseline`'s `readFile` opens it either way. The existence probe
-      // must agree — a case-SENSITIVE prefix match missed the file and silently downgraded a
-      // truly deleted stack to a benign skip (exit 0). Baseline recorded as `MyStack.…json`,
-      // probed as `mystack`, must count. Passes on case-sensitive Linux CI too: the compare
-      // is case-insensitive in the code, independent of the FS's own case behavior.
       await writeBaseline(STACK, ACCOUNT, REGION);
       expect(hasBaselineForStack('mystack', REGION)).toBe(true);
     });
 
     it('#986: the case-insensitive match still guards against a bare-prefix collision', async () => {
-      // `MyStackExtra.<...>.json` must NOT satisfy hasBaselineForStack('mystack') even with
-      // the case-folded compare — the `<stackName>.` separator still bounds the prefix.
       await writeBaseline('MyStackExtra', ACCOUNT, REGION);
       expect(hasBaselineForStack('mystack', REGION)).toBe(false);
     });
@@ -122,20 +92,13 @@ describe('#781 deleted-out-of-band stack surfaces as drift, not a skip', () => {
     });
 
     it('#1077: finds the SANITIZED baseline of a Windows-reserved DOS device stack name', async () => {
-      // A stack literally named `nul` (a valid CFn name) has its baseline written by
-      // `baselinePath` as `nul_.<acct>.<region>.json` (sanitizeStackNameComponent avoids the
-      // Win32 device collision). The probe must match on that SAME sanitized component — a raw
-      // `nul.` prefix would miss the file and falsely downgrade a truly deleted `nul` stack to
-      // a benign never-deployed skip.
-      await writeBaseline('nul', ACCOUNT, REGION); // → nul_.<acct>.<region>.json on disk
+      await writeBaseline('nul', ACCOUNT, REGION);
       expect(hasBaselineForStack('nul', REGION)).toBe(true);
-      expect(hasBaselineForStack('nul', REGION, ACCOUNT)).toBe(true); // account-pinned too
-      expect(hasBaselineForStack('Con', REGION)).toBe(false); // a different (absent) reserved name
+      expect(hasBaselineForStack('nul', REGION, ACCOUNT)).toBe(true);
+      expect(hasBaselineForStack('Con', REGION)).toBe(false);
     });
 
     it('does not false-match a stack name that is a prefix of a different stack', async () => {
-      // `MyStackExtra.<...>.json` must NOT satisfy hasBaselineForStack('MyStack') — the
-      // `<stackName>.` separator guards against a bare-prefix collision.
       await writeBaseline('MyStackExtra', ACCOUNT, REGION);
       expect(hasBaselineForStack(STACK, REGION)).toBe(false);
     });
@@ -147,15 +110,12 @@ describe('#781 deleted-out-of-band stack surfaces as drift, not a skip', () => {
       expect(hasBaselineForStack(STACK, REGION)).toBe(false);
     });
 
-    // #1046: when the current account is KNOWN, the filename's account segment is pinned too,
-    // so ANOTHER account's committed baseline no longer false-matches a stack never deployed
-    // in THIS account (the multi-account `env: { account: PERSONAL || SHARED }` pattern).
     const SHARED = '222222222222';
     const PERSONAL = '111111111111';
 
     it('a SHARED-account baseline does NOT match when checking under the PERSONAL account (#1046)', async () => {
       await writeBaseline(STACK, SHARED, REGION);
-      expect(hasBaselineForStack(STACK, REGION, PERSONAL)).toBe(false); // pinned → no false "deleted"
+      expect(hasBaselineForStack(STACK, REGION, PERSONAL)).toBe(false);
     });
 
     it('matches when the pinned account IS the baseline account (#1046)', async () => {
@@ -165,12 +125,12 @@ describe('#781 deleted-out-of-band stack surfaces as drift, not a skip', () => {
 
     it('falls back to today wildcard match when the account is UNKNOWN (STS failed, #1046)', async () => {
       await writeBaseline(STACK, SHARED, REGION);
-      expect(hasBaselineForStack(STACK, REGION, undefined)).toBe(true); // no account → region-only pin
+      expect(hasBaselineForStack(STACK, REGION, undefined)).toBe(true);
     });
 
     it('the account pin is case-insensitive-safe and still region-bounded (#1046)', async () => {
       await writeBaseline(STACK, SHARED, 'eu-west-1');
-      expect(hasBaselineForStack(STACK, REGION, SHARED)).toBe(false); // right account, wrong region
+      expect(hasBaselineForStack(STACK, REGION, SHARED)).toBe(false);
     });
   });
 
@@ -186,8 +146,6 @@ describe('#781 deleted-out-of-band stack surfaces as drift, not a skip', () => {
     });
 
     it('baseline present, report-only (no --fail/--strict) → exit 0 but still surfaced', async () => {
-      // R53: report-only mode never fails on drift; the drift line is still printed
-      // (that side of the contract is covered by the message, not the exit code).
       await writeBaseline(STACK, ACCOUNT, REGION);
       expect(notDeployedExit(hasBaselineForStack(STACK, REGION), false, false)).toBe(0);
     });
@@ -199,9 +157,6 @@ describe('#781 deleted-out-of-band stack surfaces as drift, not a skip', () => {
   });
 });
 
-// #1046: resolveCallerAccount is a region-free sts:GetCallerIdentity that returns the account
-// (to pin the baseline account segment) and NEVER throws — any STS failure falls back to
-// undefined so the caller keeps today's account-wildcard behavior (no regression).
 describe('#1046 resolveCallerAccount', () => {
   const sts = mockClient(STSClient);
   beforeEach(() => sts.reset());

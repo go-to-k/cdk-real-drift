@@ -1,14 +1,4 @@
-/**
- * Renders `.codex/agents/<name>.toml` from `.claude/agents/<name>.md`.
- *
- * `.claude/agents/*.md` is the canonical reviewer definition; Codex reads custom
- * agents only as TOML (`name`, `description`, `developer_instructions`), so the
- * TOML is a generated copy. No `model` is written: a repo agent file must not
- * pick a model for every contributor, so each client inherits its session's.
- *
- *   vp run gen:codex-agents          # rewrite the TOML files
- *   vp run gen:codex-agents --check  # exit 1 on drift (also tests/codex-parity.test.ts)
- */
+/** No `model` is written: a repo agent file must not pick a model for every contributor. */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,10 +9,8 @@ const repoRoot = resolve(dirname(__filename), '..');
 export const CLAUDE_AGENTS_DIR = join(repoRoot, '.claude', 'agents');
 export const CODEX_AGENTS_DIR = join(repoRoot, '.codex', 'agents');
 
-/** Codex rejects an agent name outside this set; keeping it equal to Claude's keeps one name per reviewer. */
 const NAME = /^[a-z0-9][a-z0-9_-]*$/;
 
-/** A TOML basic string. JSON's escapes (`\"`, `\\`, `\n`, `\uXXXX`) are all valid TOML. */
 function tomlString(s: string): string {
   return JSON.stringify(s);
 }
@@ -33,8 +21,6 @@ export function renderCodexAgent(
 ): { name: string; toml: string } {
   const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(markdown.replace(/\r\n/g, '\n'));
   if (!m) throw new Error(`${file}: no YAML frontmatter`);
-  // Parsed as YAML, the way Claude Code reads it, so a quoted, folded or
-  // continued value and a trailing ` # comment` reach the TOML as Claude sees them.
   let parsed: unknown;
   try {
     parsed = parseYaml(m[1]!);
@@ -54,8 +40,6 @@ export function renderCodexAgent(
     throw new Error(`${file}: agent name \`${name}\` is not a valid Codex agent name`);
   const description = field('description');
   const body = m[2]!.replace(/^\n+/, '');
-  // A literal multi-line string carries the body byte-for-byte (no escapes),
-  // and is the one form that cannot hold its own delimiter.
   if (body.includes("'''"))
     throw new Error(`${file}: body contains ''' and cannot be a TOML literal string`);
   const toml =
@@ -66,7 +50,7 @@ export function renderCodexAgent(
   return { name, toml };
 }
 
-/** Read with LF line endings, so a `core.autocrlf=true` checkout renders and compares the same. */
+/** Normalize to LF so a `core.autocrlf=true` checkout renders and compares the same. */
 function readLf(path: string): string {
   return readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
 }
@@ -76,7 +60,6 @@ function isGenerated(path: string): boolean {
   return readLf(path).startsWith(HEADER);
 }
 
-/** Expected `<file name> -> content` for every Claude agent. */
 export function expectedCodexAgents(): Map<string, string> {
   const out = new Map<string, string>();
   for (const f of readdirSync(CLAUDE_AGENTS_DIR)
@@ -90,7 +73,6 @@ export function expectedCodexAgents(): Map<string, string> {
   return out;
 }
 
-/** Drift between the generated set and `.codex/agents/` (stale, missing, or orphaned files). */
 export function codexAgentDrift(): string[] {
   const expected = expectedCodexAgents();
   const present = existsSync(CODEX_AGENTS_DIR)
@@ -123,7 +105,6 @@ function main(): void {
   }
   const expected = expectedCodexAgents();
   mkdirSync(CODEX_AGENTS_DIR, { recursive: true });
-  // Refuse before writing anything: a hand-written TOML of the same name is not ours to replace.
   const clash = [...expected.keys()].filter(
     (f) => existsSync(join(CODEX_AGENTS_DIR, f)) && !isGenerated(join(CODEX_AGENTS_DIR, f))
   );
@@ -134,7 +115,6 @@ function main(): void {
     process.exit(1);
   }
   for (const f of readdirSync(CODEX_AGENTS_DIR)) {
-    // Only this script's own output is removed; a hand-written agent stays.
     if (f.endsWith('.toml') && !expected.has(f) && isGenerated(join(CODEX_AGENTS_DIR, f))) {
       rmSync(join(CODEX_AGENTS_DIR, f));
     }

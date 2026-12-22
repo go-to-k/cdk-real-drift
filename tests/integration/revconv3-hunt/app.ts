@@ -1,20 +1,5 @@
-// Revert-convergence probe batch 4 (real AWS): seven cheap common types whose
-// folded MUTABLE default has never been convergence-proven — does the CC
-// handler reconcile a bare `remove` back to the default, or silently no-op
-// (the #1571 class)? The API shape is not a predictor; only the live test
-// answers, per-property. Candidates mined offline from KNOWN_DEFAULTS minus
-// REVERT_SET_DEFAULT_PATHS coverage:
-// - SQS Queue SqsManagedSseEnabled (true)
-// - Athena WorkGroup State (ENABLED)
-// - DynamoDB Table DeletionProtectionEnabled (false)
-// - StepFunctions StateMachine LoggingConfiguration (whole-object OFF)
-// - ApiGateway RestApi DisableExecuteApiEndpoint (false)
-// - Cognito UserPoolClient RefreshTokenValidity (30; full-PUT update API)
-// - Scheduler Schedule State (ENABLED; full-PUT update API)
-// (SSM Parameter Tier was excluded: AWS cannot downgrade Advanced->Standard,
-// so the revert is server-side irreversible — not a convergence probe.)
-// The barest Athena WorkGroup + Cognito UserPoolClient here also double as
-// first-run FP probes (rich-only coverage until now).
+// SSM Parameter Tier is excluded: AWS cannot downgrade Advanced to Standard, so it cannot be
+// reverted.
 import { App, Stack, Tags } from "aws-cdk-lib";
 import { CfnRestApi } from "aws-cdk-lib/aws-apigateway";
 import { CfnWorkGroup } from "aws-cdk-lib/aws-athena";
@@ -40,8 +25,7 @@ new CfnTable(stack, "Conv3Table", {
   billingMode: "PAY_PER_REQUEST",
 });
 
-// StepFunctions: the role needs log-delivery perms so the out-of-band
-// "enable logging" mutation is accepted by UpdateStateMachine.
+// The role needs log-delivery permissions or UpdateStateMachine rejects enabling logging.
 const sfnRole = new Role(stack, "Conv3SfnRole", {
   assumedBy: new ServicePrincipal("states.amazonaws.com"),
 });
@@ -75,7 +59,6 @@ new CfnRestApi(stack, "Conv3RestApi", { name: "cdkrd-hunt0714-rest" });
 const pool = new CfnUserPool(stack, "Conv3Pool", {});
 new CfnUserPoolClient(stack, "Conv3PoolClient", { userPoolId: pool.ref });
 
-// Scheduler: barest schedule targeting the queue (never fires anything useful).
 const schedQueue = new CfnQueue(stack, "Conv3SchedQueue", {});
 const schedRole = new Role(stack, "Conv3SchedRole", {
   assumedBy: new ServicePrincipal("scheduler.amazonaws.com"),

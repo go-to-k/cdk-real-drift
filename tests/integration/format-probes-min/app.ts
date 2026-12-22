@@ -1,13 +1,3 @@
-// CDK app for the cdk-real-drift format-probes-min false-positive integration test.
-// Declared-tier normalization probes (allowlist-gap predictions):
-// - AWS::SNS::Subscription FilterPolicy: multi-key JSON — does SNS reorder /
-//   reformat the echoed policy (object<->JSON-string shape divergence)?
-// - AWS::ApplicationAutoScaling::ScalableTarget ScheduledActions.*.Schedule:
-//   does the service canonicalize `rate(60 minutes)` (Synthetics does)?
-// - A bare SQS queue + PROVISIONED DynamoDB table ride along as the round-3
-//   revert-convergence mutation targets (undeclared VisibilityTimeout /
-//   DeletionProtectionEnabled).
-// A first `check` (pre-record) must show ZERO [Potential Drift].
 import { App, RemovalPolicy, Stack, Tags } from "aws-cdk-lib";
 import { CfnScalableTarget } from "aws-cdk-lib/aws-applicationautoscaling";
 import { AttributeType, BillingMode, Table } from "aws-cdk-lib/aws-dynamodb";
@@ -19,7 +9,6 @@ const app = new App();
 Tags.of(app).add("cdkrd:ephemeral", "1");
 const stack = new Stack(app, "CdkrdHunt0713FormatProbes");
 
-// -- SNS multi-key FilterPolicy probe (raw L1 so the declared JSON is exactly ours) --
 const topic = new Topic(stack, "HuntTopic");
 const subQueue = new Queue(stack, "HuntSubQueue", {
   removalPolicy: RemovalPolicy.DESTROY,
@@ -35,7 +24,6 @@ new CfnSubscription(stack, "HuntRawSub", {
   },
 });
 
-// -- ApplicationAutoScaling ScheduledActions rate() probe --
 const table = new Table(stack, "HuntTable", {
   partitionKey: { name: "pk", type: AttributeType.STRING },
   billingMode: BillingMode.PROVISIONED,
@@ -62,7 +50,6 @@ new CfnScalableTarget(stack, "HuntScalableTarget", {
   ],
 });
 
-// -- round-3 mutation targets (kept barest) --
 new Queue(stack, "HuntBareQueue", {
   queueName: "cdkrd-hunt-bare-queue",
   removalPolicy: RemovalPolicy.DESTROY,

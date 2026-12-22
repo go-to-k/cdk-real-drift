@@ -1,17 +1,5 @@
-// CDK app for the cdk-real-drift resolver-rich false-positive integration test.
-// Route53 Resolver hybrid-DNS staple (zero corpus coverage — the corpus only has
-// the Resolver FIREWALL family):
-// - AWS::Route53Resolver::ResolverEndpoint (OUTBOUND, 2 ENIs) — single Do53
-//   protocol (a multi-protocol endpoint rejects rule creation, RSLVR-00726;
-//   Protocols reorder is auto-folded via insertionOrder:false anyway).
-// - AWS::Route53Resolver::ResolverRule (FORWARD) — DomainName is declared
-//   WITHOUT a trailing dot (TRAILING_DOT_PATHS only guards HostedZone Name — a
-//   predicted unguarded FP if the live read appends the dot); TargetIps is
-//   declared NON-sorted (.54 before .53) as an object-array reorder probe, with
-//   string ports.
-// - AWS::Route53Resolver::ResolverRuleAssociation.
-// A clean `record`->`check` is the FP oracle; verify-detect.sh mutates the
-// mutable ResolverRule TargetIps out of band for the FN half.
+// Single Do53: multi-protocol endpoints reject rules. No trailing dot on DomainName and unsorted
+// TargetIps are intentional.
 import { App, CfnOutput, Stack } from "aws-cdk-lib";
 import { SecurityGroup, SubnetType, Vpc } from "aws-cdk-lib/aws-ec2";
 import {

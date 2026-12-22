@@ -1,11 +1,3 @@
-// #835 — reverting an `added` AWS::SQS::QueuePolicy (an out-of-band `set-queue-attributes
-// Policy=…` on a queue with no declared QueuePolicy, surfaced by the SQS child enumerator)
-// must route through the SQS SetQueueAttributes API, NOT Cloud Control DeleteResource: the
-// QueuePolicy CC primaryIdentifier is a service-generated `Id` an out-of-band policy never
-// produces, so a CC delete keyed on the queue URL would fail. The SDK deleter (SDK_DELETERS,
-// the delete analog of SDK_WRITERS — the #1312/#1386/#1431 type-specific SDK routing) clears
-// the policy by setting the `Policy` attribute to an empty string; the finding carries the
-// QUEUE URL as its physicalId, which IS the SetQueueAttributes target.
 import { SetQueueAttributesCommand, SQSClient } from '@aws-sdk/client-sqs';
 import { mockClient } from 'aws-sdk-client-mock';
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';

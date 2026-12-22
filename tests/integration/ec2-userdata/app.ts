@@ -1,11 +1,3 @@
-// CDK app for the cdk-real-drift EC2 UserData false-positive test. CDK wraps an
-// instance's UserData in `{ "Fn::Base64": { "Fn::Join"/"Fn::Sub": "…script…" } }`.
-// UserData is a readable, mutable property on AWS::EC2::Instance, so until the
-// resolver handles Fn::Base64 the declared value is UNRESOLVED — a blind spot that
-// misses out-of-band UserData drift. With Fn::Base64 resolved, a freshly deployed +
-// recorded instance with NO out-of-band change MUST report CLEAN: it proves the
-// base64 of the resolved declared script matches the live (base64) UserData exactly,
-// with no normalization FP. A single-AZ public subnet with NO NAT keeps it cheap.
 import { App, RemovalPolicy, Stack } from "aws-cdk-lib";
 import {
   AmazonLinuxCpuType,
@@ -46,8 +38,6 @@ const instance = new Instance(stack, "Host", {
     cachedInContext: false,
   }),
   userData,
-  // The default Amazon Linux 2023 SSM-managed AMI lookup pins via SSM parameter,
-  // so no environment-specific context lookup is needed for synth.
 });
 instance.applyRemovalPolicy(RemovalPolicy.DESTROY);
 

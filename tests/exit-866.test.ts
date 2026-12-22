@@ -1,12 +1,6 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { drain } from '../src/exit.js';
 
-// #866: process.exit() truncates a PIPED stdout at the OS pipe buffer because it does not
-// drain pending async writes. `drain` fixes that by awaiting the stream's write queue — a
-// trailing zero-length write's callback fires only after every prior chunk has flushed.
-// These tests pin drain's contract with a fake WriteStream so the pipe mechanics are
-// deterministic (the real >64 KiB truncation is covered end-to-end by the live-test).
-
 interface FakeStream {
   writableLength: number;
   writableEnded: boolean;
@@ -18,7 +12,7 @@ describe('drain (#866 — flush before exit)', () => {
     const write = vi.fn();
     const s: FakeStream = { writableLength: 0, writableEnded: false, write };
     await drain(s as unknown as NodeJS.WriteStream);
-    expect(write).not.toHaveBeenCalled(); // no spurious write on an empty buffer
+    expect(write).not.toHaveBeenCalled();
   });
 
   it('resolves WITHOUT writing when the stream is already ended', async () => {
@@ -31,7 +25,7 @@ describe('drain (#866 — flush before exit)', () => {
   it('waits for the flush callback before resolving when data is buffered', async () => {
     let flush: (() => void) | undefined;
     const write = vi.fn((_chunk: string, cb: () => void) => {
-      flush = cb; // capture the callback; do NOT fire it yet
+      flush = cb;
     });
     const s: FakeStream = { writableLength: 70_000, writableEnded: false, write };
 
@@ -40,13 +34,11 @@ describe('drain (#866 — flush before exit)', () => {
       resolved = true;
     });
 
-    // A zero-length write is queued but its callback has not fired → drain must NOT resolve
     await Promise.resolve();
     expect(write).toHaveBeenCalledOnce();
-    expect(write.mock.calls[0]![0]).toBe(''); // a trailing empty write, ordered after prior chunks
+    expect(write.mock.calls[0]![0]).toBe('');
     expect(resolved).toBe(false);
 
-    // Once the buffer flushes (callback fires), drain resolves.
     flush!();
     await p;
     expect(resolved).toBe(true);

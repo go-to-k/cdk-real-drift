@@ -1,10 +1,3 @@
-// CDK app for the cdk-real-drift "nested array materialized-default" integration test.
-// Two resources whose array elements are keyed by a NON-standard field (not Key/Id/Name/…),
-// so collectNestedUndeclared could not descend them before NESTED_ARRAY_IDENTITY — a silent
-// FN. AWS materializes DEFAULTS into each live element (folded via KNOWN_DEFAULT_PATHS), so a
-// clean stack stays clean, but an out-of-band change to a rule setting surfaces:
-//   - AWS::Backup::BackupPlan  BackupPlanRule (keyed by RuleName) — compliance
-//   - AWS::Route53Resolver::FirewallRuleGroup FirewallRules (keyed by Priority) — security
 import { App, RemovalPolicy, Stack } from "aws-cdk-lib";
 import { BackupPlan, BackupPlanRule, BackupVault } from "aws-cdk-lib/aws-backup";
 import { Schedule } from "aws-cdk-lib/aws-events";

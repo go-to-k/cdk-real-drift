@@ -1,14 +1,3 @@
-// Reproduction fixture for the Cloud-Control write-only-property drop on revert
-// (cdkd #812 ported concern). An AWS::ECS::Service that carries a managed EBS
-// volume synthesizes VolumeConfigurations, which is a **write-only** property:
-// the CC-API read model never returns it. cdkrd's revert sends a minimal RFC6902
-// patch (only the drifted path) via Cloud Control UpdateResource; Cloud Control
-// read-modify-writes the full model (incl. the TaskDefinition that declares a
-// `configuredAtLaunch` volume) but WITHOUT the dropped write-only
-// VolumeConfigurations. UpdateService then rejects with "Task definition has
-// configuredAtLaunch volume but no volume configuration provided at runtime".
-//
-// desiredCount: 0 → no task ever launches → fast deploy, no running container.
 import { App, RemovalPolicy, Size, Stack } from "aws-cdk-lib";
 import { EbsDeviceVolumeType, SubnetType, Vpc } from "aws-cdk-lib/aws-ec2";
 import {
@@ -39,14 +28,13 @@ const container = taskDefinition.addContainer("App", {
   image: ContainerImage.fromRegistry("public.ecr.aws/amazonlinux/amazonlinux:latest"),
   memoryLimitMiB: 512,
   command: ["echo", "hello"],
-  // WAVE24: multiple env vars declared in a non-sorted order — Cloud Control returns the
-  // ContainerDefinitions[].Environment `[{Name,Value}]` array SHUFFLED, which used to
-  // false-flag every shifted element as declared drift. `check` must stay CLEAN on them.
+  // Keep env vars non-sorted: Cloud Control returns Environment shuffled, and check must stay
+  // CLEAN.
   environment: { ZEBRA: "1", ALPHA: "2", MIKE: "3", BRAVO: "4" },
 });
 
-// Managed EBS volume → configuredAtLaunch volume on the task definition, plus
-// VolumeConfigurations (write-only) on the service.
+// Managed EBS volume: adds a configuredAtLaunch volume to the task definition and write-only
+// VolumeConfigurations to the service.
 const ebsVolume = new ServiceManagedVolume(stack, "EbsVolume", {
   name: "ebs-data",
   managedEBSVolume: {
@@ -66,7 +54,6 @@ const service = new FargateService(stack, "Service", {
 });
 service.addVolume(ebsVolume);
 
-// Keep destroy clean.
 service.applyRemovalPolicy(RemovalPolicy.DESTROY);
 
 app.synth();

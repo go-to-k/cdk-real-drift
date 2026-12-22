@@ -1,16 +1,4 @@
 #!/usr/bin/env bash
-# cdk-real-drift DELETED-tier + REVERT-GUARD integration test (real AWS).
-# Reuses the basic fixture's single versioned S3 bucket. Covers two paths the
-# `basic` / `revert` verify.sh do not:
-#   R2  revert guard: on a stack with NO baseline, undeclared drift is reported
-#       as NOT revertable (refuses a destructive bulk removal) unless
-#       --remove-unrecorded is passed; declared drift IS revertable regardless.
-#   R1  deleted tier: a resource deleted out of band is reported in the `deleted`
-#       tier (exit 1 under --fail) and is NOT revertable (recreate via
-#       cdk deploy).
-# Self-cleaning trap destroys the stack + removes the baseline even on failure.
-#
-# Usage:  cd tests/integration/basic && npm install && bash verify-deleted-guards.sh
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
@@ -38,9 +26,6 @@ BUCKET="$(aws cloudformation describe-stack-resources --stack-name "$STACK" --re
 [ -n "$BUCKET" ] || fail "could not resolve bucket physical id"
 echo "bucket=$BUCKET"
 
-# -------- R2: revert guard on a stack with NO baseline --------
-# Inject BOTH a declared drift (suspend versioning, template says Enabled) and an
-# undeclared drift (enable transfer acceleration). Do NOT `record` -> no baseline.
 echo "=== R2: inject declared + undeclared drift, NO baseline ==="
 aws s3api put-bucket-versioning --bucket "$BUCKET" \
   --versioning-configuration Status=Suspended --region "$REGION" || fail "inject versioning"
@@ -53,7 +38,6 @@ $CLI revert "$STACK" --region "$REGION" --dry-run --verbose | tee /tmp/cdkrd-gua
 grep -q "NOT revertable" /tmp/cdkrd-guard-noremove.out || fail "R2: expected a NOT revertable section"
 grep -q "AccelerateConfiguration.*unrecorded" /tmp/cdkrd-guard-noremove.out \
   || fail "R2: undeclared accel should be not-revertable (unrecorded, R62)"
-# declared versioning drift IS revertable even without a baseline (template is its source)
 grep -q "VersioningConfiguration" /tmp/cdkrd-guard-noremove.out \
   || fail "R2: declared versioning drift should be in the plan"
 
@@ -62,7 +46,6 @@ $CLI revert "$STACK" --region "$REGION" --dry-run --remove-unrecorded | tee /tmp
 grep -qE "would apply [1-9][0-9]* op" /tmp/cdkrd-guard-remove.out \
   || fail "R2: --remove-unrecorded should plan op(s) including the undeclared removal"
 
-# -------- R1: deleted tier --------
 echo "=== R1: delete the bucket out of band ==="
 aws s3api delete-bucket --bucket "$BUCKET" --region "$REGION" || fail "delete-bucket"
 sleep 5

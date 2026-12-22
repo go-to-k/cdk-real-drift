@@ -1819,7 +1819,7 @@ export function classifyResource(
   opts: {
     accountId?: string;
     region?: string;
-    kmsAliasTargets?: Record<string, string>; // alias/aws -> target key id
+    kmsAliasTargets?: Record<string, string>; // alias/aws/* -> target key id
     stackTags?: Record<string, string>;
     // VPC-default security group ids, one per VPC. Undefined or empty means the prefetch is
     // unavailable, so fail open (fold).

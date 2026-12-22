@@ -1,16 +1,3 @@
-// CDK app for the cdk-real-drift s3kms-ddb-batch-min false-positive
-// integration test. BAREST-possible un-deployed variant branches:
-// - AWS::S3::Bucket with SSE-KMS (aws/s3 managed key): corpus only covers
-//   SSE-S3 / no-encryption — probes the BucketKeyEnabled / KMSMasterKeyID
-//   echoes on the declared encryption block.
-// - AWS::DynamoDB::Table minimal ON-DEMAND: BillingMode PAY_PER_REQUEST with
-//   nothing else — probes on-demand-specific echoes
-//   (BillingModeSummary/Throughput husks, WarmThroughput).
-// - AWS::Batch::ComputeEnvironment MANAGED/EC2 with minvCpus 0 (no instances,
-//   free): corpus only covers FARGATE — probes the EC2-branch default fill
-//   (instance role echo, allocation strategy, launch template) and the
-//   InstanceTypes set order.
-// A first `check` (pre-record) must show ZERO [Potential Drift].
 import { App, RemovalPolicy, Stack, Tags } from "aws-cdk-lib";
 import { CfnComputeEnvironment } from "aws-cdk-lib/aws-batch";
 import { CfnTable } from "aws-cdk-lib/aws-dynamodb";

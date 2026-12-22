@@ -1,11 +1,3 @@
-// Phase 2 vertical slice — a REAL, runnable `check` against a deployed stack.
-// Self-contained on purpose (single file, SDK-only imports) so it runs via
-//   node --experimental-strip-types scripts/check-slice.ts <stack> [region]
-// without a build step. Logic here will be decomposed into src/* modules next.
-//
-// Pipeline: GetTemplate + DescribeStackResources (desired/declared, intrinsic-resolved)
-//   → CC API GetResource (live full state) → describe-type (readOnly/writeOnly/defaults)
-//   → subtract noise → classify declared | undeclared | skipped → report.
 import {
   CloudFormationClient,
   GetTemplateCommand,
@@ -23,7 +15,6 @@ if (!stackName) {
 const cfn = new CloudFormationClient({ region });
 const cc = new CloudControlClient({ region });
 
-// ---------- intrinsic resolution (minimal, slice-scoped) ----------
 const UNRESOLVED = Symbol('unresolved');
 const NOVALUE = Symbol('novalue');
 
@@ -31,7 +22,7 @@ interface Ctx {
   params: Record<string, string>;
   pseudo: Record<string, string>;
   conditions: Record<string, unknown>;
-  physIds: Record<string, string>; // logicalId -> physicalId
+  physIds: Record<string, string>;
   condCache: Map<string, boolean>;
 }
 
@@ -64,7 +55,7 @@ function resolve(node: unknown, ctx: Ctx): unknown {
         return arr[Number(idx)];
       }
       case 'Fn::GetAtt':
-        return UNRESOLVED; // needs live attributes — slice skips these paths
+        return UNRESOLVED;
       case 'Fn::Equals': {
         const [a, b] = (v as unknown[]).map((x) => resolve(x, ctx));
         return a === b;
@@ -131,7 +122,7 @@ function resolveSub(v: unknown, ctx: Ctx): unknown {
     if (ref.includes('.')) {
       unresolved = true;
       return '';
-    } // GetAtt form
+    }
     const r = resolveRef(ref, ctx);
     if (r === UNRESOLVED || r === NOVALUE) {
       unresolved = true;
@@ -149,7 +140,6 @@ function hasUnresolved(v: unknown): boolean {
   return false;
 }
 
-// drop NoValue keys/elements from a resolved structure
 function pruneNoValue(v: unknown): unknown {
   if (Array.isArray(v)) return v.filter((x) => x !== NOVALUE).map(pruneNoValue);
   if (v && typeof v === 'object') {
@@ -163,7 +153,6 @@ function pruneNoValue(v: unknown): unknown {
   return v;
 }
 
-// ---------- drift compare (copied from cdkd src/analyzer/drift-calculator.ts) ----------
 interface PropertyDrift {
   path: string;
   stateValue: unknown;
@@ -205,7 +194,6 @@ function isObj(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
 }
 
-// ---------- cc-api strip (copied from cdkd src/analyzer/cc-api-strip.ts) ----------
 const ALWAYS_STRIPPED = new Set([
   'CreationDate',
   'CreationTime',
@@ -244,7 +232,6 @@ function stripManaged(v: unknown): unknown {
   return v;
 }
 
-// ---------- schema (describe-type → readOnly/writeOnly top-level + defaults) ----------
 const schemaCache = new Map<
   string,
   { readOnly: Set<string>; writeOnly: Set<string>; defaults: Record<string, unknown> }
@@ -278,19 +265,15 @@ async function getSchema(type: string) {
   }
 }
 
-// ---------- noise normalizers (slice fixes A1-A4) ----------
-// A4: defaults AWS applies that are NOT in the CFn schema's `default` field.
 const KNOWN_DEFAULTS: Record<string, Record<string, unknown>> = {
   'AWS::IAM::Role': { MaxSessionDuration: 3600, Path: '/', Description: '' },
 };
-// A1: trivially-empty/off values AWS returns for unset features (suppress as undeclared).
 function isTrivialEmpty(v: unknown): boolean {
   if (v === false || v === '') return true;
   if (Array.isArray(v)) return v.length === 0;
   if (v && typeof v === 'object') return Object.keys(v).length === 0;
   return false;
 }
-// A2: a {Key,Value}[] tag list whose every element is an AWS-managed (aws:*) tag.
 function isAllAwsTags(v: unknown): boolean {
   return (
     Array.isArray(v) &&
@@ -305,15 +288,12 @@ function isAllAwsTags(v: unknown): boolean {
   );
 }
 
-// ---------- main ----------
 function parseTemplateBody(body: string): any {
   try {
     return JSON.parse(body);
   } catch {
-    /* YAML */
+    /** YAML */
   }
-  // minimal: we only need Resources/Conditions/Parameters keys; for YAML stacks
-  // fall back to a tolerant line walk is overkill — CDK app stacks are JSON.
   throw new Error(
     'template is YAML; slice supports JSON templates (CDK app output). Use a JSON-template stack.'
   );
@@ -375,7 +355,6 @@ async function main(): Promise<number> {
       continue;
     }
 
-    // live read via CC API
     let live: Record<string, unknown>;
     try {
       const g = await cc.send(new GetResourceCommand({ TypeName: type, Identifier: physId }));
@@ -387,15 +366,11 @@ async function main(): Promise<number> {
 
     const schema = await getSchema(type);
     live = stripManaged(live) as Record<string, unknown>;
-    // strip readOnly top-level keys (noise)
     for (const k of schema.readOnly) delete live[k];
 
-    // desired (declared), resolved + pruned
     const declaredRaw = (res.Properties ?? {}) as Record<string, unknown>;
     const declared = pruneNoValue(resolve(declaredRaw, ctx)) as Record<string, unknown>;
 
-    // declared drift: compare each fully-resolved, non-writeOnly declared key.
-    // A3: a declared key absent from the live read is a CC-API read gap, NOT drift.
     for (const [k, v] of Object.entries(declared)) {
       if (schema.writeOnly.has(k)) continue;
       if (hasUnresolved(v)) {
@@ -413,24 +388,22 @@ async function main(): Promise<number> {
       }
     }
 
-    // undeclared: live keys not declared, after subtracting noise (A1/A2/A4 + identity).
     const knownDef = KNOWN_DEFAULTS[type] ?? {};
     for (const [k, v] of Object.entries(live)) {
       if (k in declared) continue;
       if (schema.writeOnly.has(k)) continue;
-      if (k in schema.defaults && deepEqual(v, schema.defaults[k])) continue; // schema default
-      if (k in knownDef && deepEqual(v, knownDef[k])) continue; // A4 known default
-      if (isAllAwsTags(v)) continue; // A2 aws:* tags (any key)
-      if (v === physId) continue; // identity == physical id
-      if (isTrivialEmpty(v)) continue; // A1 trivial empty/off
+      if (k in schema.defaults && deepEqual(v, schema.defaults[k])) continue;
+      if (k in knownDef && deepEqual(v, knownDef[k])) continue;
+      if (isAllAwsTags(v)) continue;
+      if (v === physId) continue;
+      if (isTrivialEmpty(v)) continue;
       tiers.undeclared.push(`${logicalId}.${k} (${type}) = ${j(v)}`);
     }
   }
 
-  // report
   const line = (s: string) => console.log('  ' + s);
   console.log(`\n=== cdkrd check: ${stackName} (${region}) ===`);
-  section('CLOBBER', []); // pre-deploy only — not in this slice
+  section('CLOBBER', []);
   section('DECLARED DRIFT', tiers.declared);
   section('UNDECLARED DRIFT (the differentiator)', tiers.undeclared);
   section('READ GAP (declared but not returned by live read — not drift)', tiers.readGap);

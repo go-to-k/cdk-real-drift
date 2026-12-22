@@ -1,15 +1,4 @@
-// CDK app for the cdk-real-drift redshift-rich integration test.
-// AWS::Redshift::Cluster is a common data-warehouse primitive. This fixture is the
-// FP oracle for the "clean deploy -> zero potential drift" invariant (AGENTS.md /
-// DESIGN.md): a minimal RA3 single-node cluster declares only identity/sizing, so
-// every OTHER value AWS returns is an initial/default it materialized. On a first
-// `check` BEFORE `record`, NONE of them may surface as [Potential Drift] — they must
-// all fold to atDefault. The RA3 node type is deliberate: RA3 clusters are ALWAYS
-// encrypted, so `Encrypted=true` is an AWS-forced initial value (not user intent);
-// `NumberOfNodes` is derived from `ClusterType=single-node`; `AvailabilityZone` /
-// param-group name / snapshot windows / port are AWS-assigned. Mirrors the shape of
-// the previously-orphaned Cluster corpus case (ra3.large, single-node).
-// A single-node ra3.large on an isolated VPC is the cheapest provisionable RA3.
+// RA3 is deliberate: it is always encrypted, so Encrypted=true is an AWS-forced value under probe.
 import { App, Stack } from "aws-cdk-lib";
 import { SecurityGroup, SubnetType, Vpc } from "aws-cdk-lib/aws-ec2";
 import { CfnCluster, CfnClusterSubnetGroup } from "aws-cdk-lib/aws-redshift";

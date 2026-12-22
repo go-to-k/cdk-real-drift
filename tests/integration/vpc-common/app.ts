@@ -1,9 +1,3 @@
-// CDK app for the cdk-real-drift VPC false-positive test.
-// A standard ec2.Vpc is one of the most commonly deployed CDK patterns and expands
-// to many resources with many AWS-populated defaults (VPC, subnets, route tables,
-// routes, IGW, NAT gateway, EIP, gateway endpoint). It is a dense stress test of
-// default-folding and undeclared-property classification across networking types.
-// A freshly deployed + recorded VPC with NO out-of-band change MUST report CLEAN.
 import { App, Stack } from "aws-cdk-lib";
 import {
   GatewayVpcEndpointAwsService,

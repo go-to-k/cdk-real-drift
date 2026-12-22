@@ -1,17 +1,4 @@
 #!/usr/bin/env bash
-# cdk-real-drift #1960 integration test (real AWS): an out-of-band overwrite of a Glue job's
-# script / a TrustStore's CA bundle made AFTER a legit redeploy of that source must still be
-# detected, against the LOCAL synthesized asset (the S3 object is the live artifact, so it
-# cannot be its own expected hash).
-#   deploy v1 -> record -> check CLEAN
-#   -> deploy v2 (new script + new CA, new asset keys) -> check CLEAN, verified (no
-#      "could not verify" note)
-#   -> overwrite the v2 script object; overwrite the v2 CA object + modify-trust-store
-#   -> check DETECTS ScriptSha256 + CaCertificatesBundleSha256 (exit 1)
-# A cleanup trap destroys the stack and removes the baseline even on failure.
-#
-# Requires: AWS credentials, a bootstrapped account (CDKToolkit), openssl. Docker NOT needed.
-# Usage:  cd tests/integration/asset-overwrite-1960 && npm install && bash verify.sh
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
@@ -80,12 +67,10 @@ LOC="$(aws glue get-job --job-name "$JOB" --region "$REGION" --query Job.Command
 echo 'print("swapped out of band")' >"$OUT/swapped.py"
 aws s3 cp "$OUT/swapped.py" "$LOC" --region "$REGION" >/dev/null || fail "overwrite script"
 TPL="$(aws cloudformation get-template --stack-name "$STACK" --region "$REGION" --query TemplateBody --output json)"
-# TemplateBody is a JSON object (or, for a YAML/string body, a JSON string) — handle both.
 ts_prop() {
   node -e 'let t=JSON.parse(process.argv[1]);if(typeof t==="string")t=JSON.parse(t);for(const r of Object.values(t.Resources))if(r.Type==="AWS::ElasticLoadBalancingV2::TrustStore")console.log(r.Properties[process.argv[2]])' "$TPL" "$1"
 }
 CA_KEY="$(ts_prop CaCertificatesBundleS3Key)"
-# The bundle bucket is an Fn::Sub in the template; both assets live in the bootstrap bucket.
 CA_BUCKET="${LOC#s3://}"; CA_BUCKET="${CA_BUCKET%%/*}"
 [ -n "$CA_KEY" ] || fail "could not resolve CA key"
 
@@ -102,7 +87,6 @@ cat "$OUT/v3.out"
 [ $rc -eq 1 ] || fail "expected drift (exit 1) after the overwrites (rc=$rc)"
 grep -q "ScriptSha256" "$OUT/v3.out" || fail "ScriptSha256 not reported"
 grep -q "CaCertificatesBundleSha256" "$OUT/v3.out" || fail "CaCertificatesBundleSha256 not reported"
-# Both must be DETECTED (verified + differing), not one detected and the other unverified.
 if grep -q "could not verify" "$OUT/v3.out"; then fail "a hash was not verified after the overwrite"; fi
 [ "$(grep -c "differs from the content the template deploys" "$OUT/v3.out")" -eq 2 ] ||
   fail "expected both hashes reported as differing from the deployed content"

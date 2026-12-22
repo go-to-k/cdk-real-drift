@@ -11,32 +11,32 @@ const named = (name: string): Error => Object.assign(new Error(name), { name });
 describe('isResourceNotFoundError', () => {
   it('matches every override + CC not-found error name', () => {
     for (const n of [
-      'ResourceNotFoundException', // CC API + Lambda
+      'ResourceNotFoundException',
       'NoSuchBucket',
-      'NoSuchBucketPolicy', // S3
+      'NoSuchBucketPolicy',
       'QueueDoesNotExist',
-      'AWS.SimpleQueueService.NonExistentQueue', // SQS
-      'NotFoundException', // SNS + Budgets
+      'AWS.SimpleQueueService.NonExistentQueue',
+      'NotFoundException',
       'NoSuchEntity',
-      'NoSuchEntityException', // IAM
+      'NoSuchEntityException',
       'InvalidAllocationID.NotFound',
-      'InvalidAddress.NotFound', // EC2 EIP
-      'InvalidLaunchTemplateId.NotFound', // EC2 DescribeLaunchTemplateVersions (deleted template)
-      'InvalidNetworkAclID.NotFound', // EC2 DescribeNetworkAcls (deleted NACL of a NetworkAclEntry)
-      'InvalidClientVpnEndpointId.NotFound', // EC2 ClientVPN Describe{AuthorizationRules,TargetNetworks} (deleted endpoint) (#966)
-      'EntityNotFoundException', // Glue GetTable on a deleted table/db
-      'DBClusterNotFoundFault', // DocumentDB describe-db-clusters
-      'DBInstanceNotFoundFault', // DocumentDB describe-db-instances
-      'NamespaceNotFound', // Cloud Map GetNamespace
-      'ServiceNotFound', // Cloud Map GetService
-      'ResourceNotFoundFault', // DMS Describe{Endpoints,ReplicationSubnetGroups}
-      'ClusterNotFoundFault', // DAX DescribeClusters
-      'ParameterGroupNotFoundFault', // DAX DescribeParameterGroups
-      'SubnetGroupNotFoundFault', // DAX DescribeSubnetGroups
-      'CacheParameterGroupNotFoundFault', // ElastiCache DescribeCacheParameterGroups
-      'NoSuchHostedZone', // Route53 ListResourceRecordSets (deleted hosted zone)
-      'RuleSetDoesNotExistException', // SES DescribeReceiptRuleSet
-      'RuleDoesNotExistException', // SES DescribeReceiptRule
+      'InvalidAddress.NotFound',
+      'InvalidLaunchTemplateId.NotFound',
+      'InvalidNetworkAclID.NotFound',
+      'InvalidClientVpnEndpointId.NotFound',
+      'EntityNotFoundException',
+      'DBClusterNotFoundFault',
+      'DBInstanceNotFoundFault',
+      'NamespaceNotFound',
+      'ServiceNotFound',
+      'ResourceNotFoundFault',
+      'ClusterNotFoundFault',
+      'ParameterGroupNotFoundFault',
+      'SubnetGroupNotFoundFault',
+      'CacheParameterGroupNotFoundFault',
+      'NoSuchHostedZone',
+      'RuleSetDoesNotExistException',
+      'RuleDoesNotExistException',
     ]) {
       expect(isResourceNotFoundError(named(n))).toBe(true);
     }
@@ -60,7 +60,7 @@ describe('isResourceNotFoundError', () => {
 describe('isStackNotDeployed', () => {
   it('matches CFn does-not-exist / ValidationError stack errors', () => {
     expect(isStackNotDeployed(new Error('Stack with id X does not exist'))).toBe(true);
-    expect(isStackNotDeployed(named('ValidationError'))).toBe(false); // needs "stack" in message
+    expect(isStackNotDeployed(named('ValidationError'))).toBe(false);
   });
 });
 
@@ -96,7 +96,6 @@ describe('classifyStackStatus (stack-state checkability)', () => {
   });
 
   it('UPDATE_ROLLBACK_COMPLETE → ok (keeps the prior deployed reality)', () => {
-    // Distinct from ROLLBACK_COMPLETE: a failed UPDATE rolled back to a real deployed state.
     expect(classifyStackStatus('UPDATE_ROLLBACK_COMPLETE').kind).toBe('ok');
   });
 

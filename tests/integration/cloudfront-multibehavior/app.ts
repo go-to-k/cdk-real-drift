@@ -1,13 +1,3 @@
-// CDK app for the cdk-real-drift CloudFront multi-behavior false-positive integ test.
-// UNTESTED structural gap: `DistributionConfig.CacheBehaviors` is an object array whose
-// elements are keyed by `PathPattern` — NOT a standard IDENTITY_FIELD (Key/Id/
-// AttributeName/IndexName/Name) — and it is absent from every UNORDERED_* table. The
-// existing cloudfront-rich fixture declares only ONE additional behavior, so a reorder
-// of the CacheBehaviors array has never been exercised. Distributions with several
-// path-pattern behaviors are an everyday CloudFront pattern (static assets / API /
-// images on different origins). If AWS returns CacheBehaviors in a different order than
-// declared, a positional diff would false-flag declared drift on every check. This
-// fixture declares THREE behaviors across two origins to surface that ordering risk.
 import { App, Stack } from "aws-cdk-lib";
 import {
   AllowedMethods,

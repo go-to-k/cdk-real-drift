@@ -3,40 +3,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vite-plus/test';
 
-// Every PreToolUse gate must actually BE SELECTED for the commands it guards.
-//
-// Two failures, a day apart, both silent:
-//
-// 1. go-to-k/cdk-real-drift#1786 — the `cd <worktree> && <cmd>` spelling section 5
-//    mandates was missing from three gates' matchers, so a `cd <wt> && <verb>`
-//    spelling reached git and gh ungated. Fixed by adding a second and third
-//    anchored alternative per verb, joined with ` or `.
-// 2. go-to-k/cdk-real-drift#1801 — that join is not a supported expression. An `if`
-//    holding `A or B` matches NOTHING, so every gate was inert: on 2026-08-20
-//    `git commit` on `main` with no markers reached git in both a VS Code session
-//    and a plain terminal one, while running the gate by hand on the same
-//    payload blocked with exit 2. Probed with three throwaway hooks: an `if`-less
-//    hook fired, `if: "Bash(git status*)"` fired, and
-//    `if: "Bash(git commit*) or Bash(git status*)"` did not.
-//
-// So an `if` carries exactly ONE pattern, and a gate that guards two verbs gets two
-// ENTRIES. The pattern is deliberately UNANCHORED (`*git commit*`): every gate script
-// already re-derives its own target and re-matches the command precisely, so the
-// matcher's only job is to hand it every command that could possibly be one — an
-// anchored matcher cannot see `git add -A && git commit`, which is the commonest
-// spelling there is.
-//
-// This test failed to catch (2) because it only compared the clauses against each
-// other. It now asserts the property that made them inert.
-
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SETTINGS = path.join(ROOT, '.claude', 'settings.json');
 
-/** What each gate must be selected for. `deploy-autoarm` matches a command SHAPE. */
 const REQUIRED: Record<string, string[]> = {
   'bughunt-clean-gate.sh': ['Bash(*git*commit*)', 'Bash(*gh*pr*create*)', 'Bash(*gh*pr*merge*)'],
   'stale-base-gate.sh': ['Bash(*git*push*)'],
-  // A command SHAPE, not a verb: three entries, never one joined pattern.
   'deploy-autoarm-gate.sh': ['Bash(*deploy*)', 'Bash(*create-stack*)', 'Bash(*update-stack*)'],
 };
 interface GateHook {
@@ -76,8 +48,6 @@ describe('PreToolUse gate matchers (go-to-k/cdk-real-drift#1786, go-to-k/cdk-rea
     expect(names.has('deploy-autoarm-gate.sh')).toBe(true);
   });
 
-  // THE regression case for go-to-k/cdk-real-drift#1801. An `or` in an `if` disables
-  // the hook outright, and nothing else in the repo would say so.
   it('no `if` joins patterns with `or` — that matches nothing and disables the hook', () => {
     const joined = hooks
       .filter((h) => / or |\|\||&&(?![^)]*\))/.test(h.condition))
@@ -113,14 +83,6 @@ describe('PreToolUse gate matchers (go-to-k/cdk-real-drift#1786, go-to-k/cdk-rea
     });
   }
 
-  // The matcher is a glob over the WHOLE command string, so an anchored pattern
-  // cannot see a gated verb that follows another command. Keep them unanchored.
-  // `git -C <path> commit` and `gh -R <owner/repo> pr create` put a FLAG between
-  // the command and its verb, so a pattern demanding them adjacent
-  // (`Bash(*git commit*)`) never selects those spellings — and this repo's own
-  // memory rule tells an agent to use `git -C` in multi-repo sessions, so the
-  // gap was being actively steered into (found 2026-08-21, the same class as
-  // go-to-k/cdk-real-drift#1801). Simulate the glob to keep it closed.
   it('a flag between the command and its verb still selects the gate', () => {
     const globToRe = (pattern: string) =>
       new RegExp(

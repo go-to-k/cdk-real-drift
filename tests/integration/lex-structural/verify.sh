@@ -1,11 +1,4 @@
 #!/usr/bin/env bash
-# Integration test #564 (real AWS, AWS-mutating): Lex Bot BotLocales STRUCTURAL revert.
-#   deploy -> record baseline -> check CLEAN (harvest corpus here)
-#   TEST A: delete a whole intent (Greeting) out of band -> check DETECTS -> revert RECREATES it
-#   TEST B: add a whole intent (Rogue) out of band     -> check DETECTS -> revert DELETES it
-#   throughout, the built-in FallbackIntent is never created or deleted. -> destroy.
-# Run with CDKRD_CORPUS_DIR=<dir> to record the golden-corpus case for the CLEAN reconstructed
-# BotLocales (AWS__Lex__Bot.Bot.json — a #527 reader regression guard).
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
@@ -14,7 +7,7 @@ STACK=CdkRealDriftIntegLexStructural
 REGION="${AWS_REGION:-us-east-1}"
 CLI="node $ROOT/dist/cli.js"
 LOC=en_US
-# Harvest only at the clean point (not on every check); unset so drift checks don't record.
+# Unset so only the clean-point check harvests the corpus, not the drift checks.
 CORPUS_DIR="${CDKRD_CORPUS_DIR:-}"; unset CDKRD_CORPUS_DIR
 
 cleanup() {
@@ -60,7 +53,6 @@ if [ -n "$CORPUS_DIR" ]; then
   CDKRD_CORPUS_DIR="$CORPUS_DIR" $CLI check "$STACK" --region "$REGION" >/dev/null || true
 fi
 
-# ---------------- TEST A: out-of-band DELETE of a whole intent -> revert RECREATES ----------------
 echo "=== TEST A: delete Greeting intent out of band ==="
 GID="$(intent_id Greeting)"; [ -n "$GID" ] && [ "$GID" != "None" ] || fail "Greeting intent id not found"
 lex delete-intent --bot-id "$BOT" --bot-version DRAFT --locale-id "$LOC" --intent-id "$GID" >/dev/null || fail "delete-intent"
@@ -79,7 +71,6 @@ echo "Greeting recreated with id $RGID"
 echo "=== check CLEAN after revert A ==="
 $CLI check "$STACK" --region "$REGION" --fail; [ $? -eq 0 ] || { $CLI check "$STACK" --region "$REGION" --show-all; fail "drift remains after revert A"; }
 
-# ---------------- TEST B: out-of-band ADD of a whole intent -> revert DELETES ----------------
 echo "=== TEST B: add Rogue intent out of band ==="
 lex create-intent --bot-id "$BOT" --bot-version DRAFT --locale-id "$LOC" \
   --intent-name Rogue --sample-utterances '[{"utterance":"rogue one"},{"utterance":"rogue two"}]' >/dev/null || fail "create-intent Rogue"

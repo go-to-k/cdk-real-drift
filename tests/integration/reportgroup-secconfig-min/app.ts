@@ -1,10 +1,4 @@
-// CDK app for the cdk-real-drift reportgroup-secconfig-min false-positive
-// integration test. BAREST-possible CodeBuild ReportGroup + Glue
-// SecurityConfiguration — both read through SDK overrides that have ZERO
-// corpus cases and ZERO fixtures, so the barest first-run path has never been
-// exercised live. The ReportGroup deliberately leaves Name undeclared (the
-// CFn-generated-name fold path) and declares only what the API requires.
-// A first `check` (pre-record) must show ZERO [Potential Drift].
+// ReportGroup Name stays undeclared to exercise the generated-name fold.
 import { App, Stack, Tags } from "aws-cdk-lib";
 import { CfnReportGroup } from "aws-cdk-lib/aws-codebuild";
 import { CfnSecurityConfiguration } from "aws-cdk-lib/aws-glue";

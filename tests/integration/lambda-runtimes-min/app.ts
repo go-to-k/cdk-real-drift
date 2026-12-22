@@ -1,10 +1,5 @@
-// CDK app for the cdk-real-drift lambda-runtimes-min false-positive integration test.
-// BAREST-possible Lambda functions on the runtimes with ZERO corpus coverage
-// (covered today: nodejs18/20/24, java21, python3.12): dotnet8, ruby3.3,
-// provided.al2023. Runtime-specific live defaults (e.g. SnapStart on dotnet)
-// are exactly where first-run FPs hide. The asset is a dummy zip — Lambda
-// does not validate handler existence at create time and is never invoked.
-// A first `check` (pre-record) must show ZERO [Potential Drift].
+// The asset is a dummy zip: Lambda does not validate the handler at create time, and it is never
+// invoked.
 import { App, Stack, Tags } from "aws-cdk-lib";
 import { Code, Function as LambdaFunction, Runtime } from "aws-cdk-lib/aws-lambda";
 

@@ -1,21 +1,3 @@
-// 2026-08-10 hunt: SDK-writer live-proof pack. The Round-0 audit found the READ
-// side almost fully live-exercised but ~10 SDK writers / prop writers / deleters
-// with a corpus-proven reader and a revert path that has NEVER run against real
-// AWS. One nearly-free stack; each resource gets an out-of-band mutation ->
-// detect -> revert -> live-value assert in verify-detect.sh:
-//  - ELBv2 TargetGroup attribute bag (modify-target-group-attributes writer)
-//  - ElastiCache ParameterGroup (declared param drift -> writer)
-//  - DAX ParameterGroup (undeclared param drift -> writer)
-//  - Budgets Budget (writeBudget, #1676 — never live-run)
-//  - CloudWatch CompositeAlarm ActionsEnabled (SDK_PROP_WRITERS via
-//    Enable/DisableAlarmActions — the batch-5 no-op fix, never live-run)
-//  - Cognito IdentityPool CognitoEvents (cognito-sync prop writer)
-//  - SES ConfigurationSetEventDestination (SESv2 update writer)
-//  - ServiceDiscovery Service (UpdateService writer — namespace writer is proven,
-//    the Service one is not)
-//  - KMS Grant (synthetic added-tier: out-of-band create-grant -> revert must
-//    RevokeGrant — deleter never live-run)
-//  - Logs LogGroup BearerTokenAuthenticationEnabled (dedicated-API prop writer)
 import { App, Fn, RemovalPolicy, Stack, Tags } from "aws-cdk-lib";
 import { CfnBudget } from "aws-cdk-lib/aws-budgets";
 import { CfnAlarm, CfnCompositeAlarm } from "aws-cdk-lib/aws-cloudwatch";
@@ -35,7 +17,6 @@ const app = new App();
 Tags.of(app).add("cdkrd:ephemeral", "1");
 const stack = new Stack(app, "CdkrdHunt0810Wrt");
 
-// --- ELBv2 TargetGroup (standalone, no LB needed for its attribute bag) ---
 const vpc = new CfnVPC(stack, "Vpc", { cidrBlock: "10.0.0.0/24" });
 new CfnSubnet(stack, "Subnet", {
   vpcId: vpc.ref,
@@ -50,7 +31,6 @@ new CfnTargetGroup(stack, "Tg", {
   targetType: "instance",
 });
 
-// --- ElastiCache ParameterGroup (declared params -> declared-drift revert) ---
 new CfnEcParameterGroup(stack, "EcPg", {
   cacheParameterGroupFamily: "redis7",
   description: "cdkrd 0810 writer hunt",
@@ -59,13 +39,11 @@ new CfnEcParameterGroup(stack, "EcPg", {
   },
 });
 
-// --- DAX ParameterGroup (barest: params undeclared -> undeclared-drift revert) ---
 new CfnDaxParameterGroup(stack, "DaxPg", {
   parameterGroupName: "cdkrd-0810w-daxpg",
   description: "cdkrd 0810 writer hunt",
 });
 
-// --- Budgets Budget (writeBudget) ---
 new CfnBudget(stack, "Budget", {
   budget: {
     budgetName: "cdkrd-0810w-budget",
@@ -75,7 +53,6 @@ new CfnBudget(stack, "Budget", {
   },
 });
 
-// --- CloudWatch metric alarm + CompositeAlarm (ActionsEnabled prop writer) ---
 const cpu = new CfnAlarm(stack, "CpuAlarm", {
   alarmName: "cdkrd-0810w-cpu",
   namespace: "AWS/EC2",
@@ -90,10 +67,9 @@ const composite = new CfnCompositeAlarm(stack, "Composite", {
   alarmName: "cdkrd-0810w-composite",
   alarmRule: `ALARM("${cpu.alarmName}")`,
 });
-// the composite validates its member alarms EXIST at create — force the ordering
+// The composite alarm validates at create that its member alarms exist, so force the ordering.
 composite.addDependency(cpu);
 
-// --- Cognito IdentityPool + a minimal Lambda for the CognitoEvents SyncTrigger ---
 const lambdaRole = new CfnRole(stack, "FnRole", {
   assumeRolePolicyDocument: {
     Version: "2012-10-17",
@@ -114,7 +90,6 @@ new CfnIdentityPool(stack, "IdPool", {
   allowUnauthenticatedIdentities: false,
 });
 
-// --- SES ConfigurationSet + EventDestination (SESv2 update writer) ---
 const cs = new CfnConfigurationSet(stack, "SesCs", { name: "cdkrd-0810w-cs" });
 new CfnConfigurationSetEventDestination(stack, "SesDest", {
   configurationSetName: cs.ref,
@@ -134,10 +109,7 @@ new CfnConfigurationSetEventDestination(stack, "SesDest", {
   },
 });
 
-// --- Cloud Map private-DNS namespace + Service (UpdateService writer) ---
-// (a Service in an HTTP namespace is API-ONLY and CANNOT be updated —
-// "Service in API-only namespace cannot be updated", live 2026-08-10 — so the
-// UpdateService writer is provable only on a DNS-namespace service)
+// Must be a DNS namespace: a Service in an HTTP (API-only) namespace cannot be updated.
 const ns = new CfnPrivateDnsNamespace(stack, "Ns", {
   name: "cdkrd0810w.local",
   vpc: vpc.ref,
@@ -153,14 +125,12 @@ new CfnService(stack, "Svc", {
   },
 });
 
-// --- KMS key (out-of-band create-grant -> synthetic added AWS::KMS::Grant) ---
 const key = new CfnKey(stack, "Key", {
   description: "cdkrd 0810 writer hunt",
   pendingWindowInDays: 7,
 });
 key.applyRemovalPolicy(RemovalPolicy.DESTROY);
 
-// --- LogGroup (BearerTokenAuthenticationEnabled dedicated-API prop writer) ---
 const lg = new CfnLogGroup(stack, "Lg", { logGroupName: "cdkrd-0810w-lg" });
 lg.applyRemovalPolicy(RemovalPolicy.DESTROY);
 

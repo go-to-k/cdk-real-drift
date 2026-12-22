@@ -1,12 +1,3 @@
-// cdk-real-drift DocDB DBCluster EngineVersion prefix false-positive test.
-// Amazon DocumentDB expands a partial declared EngineVersion to a concrete one:
-// declaring "5.0" provisions and reads back "5.0.0". cdkrd compares the declared
-// "5.0" against the live "5.0.0" as a plain string, so a freshly recorded cluster
-// false-drifts on EngineVersion unless the type is in VERSION_PREFIX_PATHS (the same
-// fold RDS/Aurora/Neptune already use). Uses L1 CfnDBCluster with NO instance (a
-// cluster alone provisions fast) in a small isolated VPC (no NAT) — the EngineVersion
-// is the only subject. A freshly deployed + recorded cluster with NO out-of-band
-// change MUST be CLEAN.
 import { App, RemovalPolicy, Stack } from "aws-cdk-lib";
 import { SubnetType, Vpc } from "aws-cdk-lib/aws-ec2";
 import { CfnDBCluster, CfnDBSubnetGroup } from "aws-cdk-lib/aws-docdb";
@@ -26,7 +17,7 @@ const subnetGroup = new CfnDBSubnetGroup(stack, "SubnetGroup", {
 });
 
 const cluster = new CfnDBCluster(stack, "Cluster", {
-  // Declared as the PARTIAL "5.0"; DocDB reads it back as the concrete "5.0.0".
+  // Keep the partial version: DocDB reads "5.0" back as "5.0.0", which is what this tests.
   engineVersion: "5.0",
   masterUsername: "cdkrduser",
   masterUserPassword: "Cdkrd-Test-Pw-9281",

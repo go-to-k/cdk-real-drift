@@ -1,21 +1,3 @@
-// Measure how many CloudFormation resource-schema properties carry a `default`
-// annotation. This quantifies how much of cdkrd's `atDefault` fold the SCHEMA can
-// do on its own (`schema.defaults` / `schema.defaultPaths` in
-// src/schema/schema-strip.ts) vs how much must come from the hand-maintained
-// KNOWN_DEFAULTS / KNOWN_DEFAULT_PATHS tables — see docs/ARCHITECTURE.md § 6.
-//
-// Finding (2026-06-22, 1605 types): only ~1% of properties carry a `default`
-// (1.10% top-level, 1.34% incl. nested; 5.5% of types have any). So schema
-// defaults are negligible — the low-noise outcome comes from absent-when-unset
-// reads + isTrivialEmpty + KNOWN_DEFAULTS. Re-run after a CFn schema refresh to
-// confirm the number still holds before leaning on schema coverage.
-//
-// Usage:
-//   1. Download the public CloudFormation resource-schema set (no auth):
-//        curl -sS -o /tmp/cfnschema.zip \
-//          https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip
-//        mkdir -p /tmp/cfnschema && unzip -q /tmp/cfnschema.zip -d /tmp/cfnschema
-//   2. node scripts/measure-schema-defaults.mjs /tmp/cfnschema
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -27,14 +9,12 @@ if (!dir) {
 }
 
 let topTotal = 0;
-let topDef = 0; // top-level properties (mirrors schema.defaults)
+let topDef = 0;
 let allTotal = 0;
-let allDef = 0; // every property node anywhere (mirrors defaultPaths reach)
+let allDef = 0;
 let types = 0;
 let typesWithAnyTopDefault = 0;
 
-// Count each child of a {name: schemaNode} `properties` map, recursing into nested
-// object properties and array-item properties (the shape collectDefaultPaths walks).
 function walkProps(props) {
   if (!props || typeof props !== 'object') return;
   for (const node of Object.values(props)) {
@@ -52,7 +32,7 @@ for (const file of readdirSync(dir).filter((f) => f.endsWith('.json'))) {
   try {
     schema = JSON.parse(readFileSync(join(dir, file), 'utf8'));
   } catch {
-    continue; // skip non-schema / malformed json
+    continue;
   }
   types++;
   const props = schema.properties ?? {};

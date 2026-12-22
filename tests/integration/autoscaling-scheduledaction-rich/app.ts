@@ -1,13 +1,3 @@
-// CDK app for the cdk-real-drift Auto Scaling scheduled-action false-positive +
-// read-gap test. Scheduled scaling is a common cost pattern, but a DECLARED
-// AWS::AutoScaling::ScheduledAction has never been read via the normal CC path. Its
-// CC primaryIdentifier is the composite [ScheduledActionName, AutoScalingGroupName]
-// — CHILD-first, the REVERSE of the sibling LifecycleHook ([AutoScalingGroupName,
-// LifecycleHookName] parent-first) — while the CFn physical id is the bare
-// ScheduledActionName, so without a CC_IDENTIFIER_ADAPTERS entry it is silently
-// `skipped`. The ASG is sized to zero instances (nothing launches). A freshly
-// deployed + recorded stack with NO out-of-band change MUST report CLEAN — and the
-// scheduled action MUST be read (skipped=0).
 import { App, Stack } from "aws-cdk-lib";
 import { AutoScalingGroup, CfnScheduledAction } from "aws-cdk-lib/aws-autoscaling";
 import {

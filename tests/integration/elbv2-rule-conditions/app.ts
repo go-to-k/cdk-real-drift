@@ -1,18 +1,3 @@
-// CDK app for the cdk-real-drift ALB ListenerRule nested-condition-VALUES FP test.
-// The existing elbv2-rule-values fixture covered PathPatternConfig.Values (folded)
-// and HostHeaderConfig.Values (observed order-PRESERVING). This fixture probes the
-// REMAINING condition-value sets the CFn schema marks insertionOrder:false, each on
-// its own rule, declared in DELIBERATELY non-sorted order:
-//
-//   SourceIpConfig.Values            — scalar CIDR set (not id/ARN-shaped → not auto-folded)
-//   HttpHeaderConfig.Values          — scalar header-value-string set
-//   QueryStringConfig.Values         — object set {Key,Value} (Key ∉ IDENTITY_FIELDS)
-//   HttpRequestMethodConfig.Values   — scalar HTTP-verb set (auto-folded by isHttpMethod → control)
-//
-// If ALB canonicalizes any of these, a positional compare false-flags declared drift
-// on every shifted value of a freshly recorded rule. ListenerRule routing is a very
-// common pattern. The ALB is internal (no public IP) in a NAT-free VPC, so it is
-// cheap and tears down fast. A freshly deployed + recorded stack MUST report CLEAN.
 import { App, Stack } from "aws-cdk-lib";
 import { SubnetType, Vpc } from "aws-cdk-lib/aws-ec2";
 import {
@@ -39,7 +24,7 @@ const listener = alb.addListener("Listener", {
 
 const respond = ListenerAction.fixedResponse(200, { contentType: "text/plain", messageBody: "ok" });
 
-// Rule 1 — SourceIp CIDR set declared non-sorted.
+// Keep CIDRs non-sorted: reorder probe.
 new ApplicationListenerRule(stack, "RuleSourceIp", {
   listener,
   priority: 10,
@@ -47,7 +32,7 @@ new ApplicationListenerRule(stack, "RuleSourceIp", {
   action: respond,
 });
 
-// Rule 2 — HttpHeader value set declared non-sorted.
+// Keep header values non-sorted: reorder probe.
 new ApplicationListenerRule(stack, "RuleHttpHeader", {
   listener,
   priority: 20,
@@ -55,7 +40,7 @@ new ApplicationListenerRule(stack, "RuleHttpHeader", {
   action: respond,
 });
 
-// Rule 3 — QueryString {Key,Value} object set declared non-sorted by Key.
+// Keep query strings non-sorted by Key: reorder probe.
 new ApplicationListenerRule(stack, "RuleQueryString", {
   listener,
   priority: 30,
@@ -69,7 +54,7 @@ new ApplicationListenerRule(stack, "RuleQueryString", {
   action: respond,
 });
 
-// Rule 4 — HttpRequestMethod verb set declared non-sorted (control: auto-folded as HTTP methods).
+// Keep HTTP methods non-sorted: control case for the reorder probes.
 new ApplicationListenerRule(stack, "RuleMethod", {
   listener,
   priority: 40,

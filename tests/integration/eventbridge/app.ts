@@ -1,7 +1,3 @@
-// CDK app for the cdk-real-drift EventBridge false-positive integration test (R88).
-// Tricky declared properties: EventPattern — declared as an OBJECT, returned by AWS
-// as a JSON STRING (R75); and Targets — an array. Adding the SQS target also creates
-// a queue policy (policy canonicalization).
 import { App, Stack, Tags } from "aws-cdk-lib";
 import { Rule } from "aws-cdk-lib/aws-events";
 import { SqsQueue } from "aws-cdk-lib/aws-events-targets";

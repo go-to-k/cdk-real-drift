@@ -1,18 +1,4 @@
 #!/usr/bin/env bash
-# enum-added2-hunt (2026-08-03): live end-to-end proof of the four cheap new child
-# enumerators (#1720/#1721 — SSM MaintenanceWindow, CodeDeploy Application,
-# Elastic Beanstalk Application, Application Auto Scaling ScalableTarget; the
-# GuardDuty half lives in verify-gd.sh).
-#   1. deploy (declared child per parent) -> FIRST check (pre-record) must be CLEAN
-#      (declared children NOT flagged; #1723 CodeDeploy DG folds hold live)
-#   2. record -> check --fail CLEAN
-#   3. OOB-add one child per parent -> ALL four must surface as `added`
-#   4. cdkrd revert --yes deletes the OOB children (the delete-kind plan path over
-#      the enumerators' composite identifiers) -> check --fail CLEAN
-#   5. FN probe: OOB update-maintenance-window schedule -> detect -> revert -> live
-#      value restored -> CLEAN
-#   6. #1723 fold probe: OOB update-deployment-group DeploymentConfigName ->
-#      detect -> revert -> live value must be back at CodeDeployDefault.OneAtATime
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
@@ -24,7 +10,6 @@ BUNDLE_BUCKET=cdkrd-hunt-ebbundle-0803-x9z7q
 
 cleanup() {
   echo "--- cleanup ($STACK) ---"
-  # OOB children first (idempotent) so teardown never trips on them
   aws deploy delete-deployment-group --application-name cdkrd-hunt-cd-0803 --deployment-group-name cdkrd-oob-dg --region "$REGION" >/dev/null 2>&1 || true
   aws elasticbeanstalk delete-application-version --application-name cdkrd-hunt-eb-0803 --version-label cdkrd-oob-ver --region "$REGION" >/dev/null 2>&1 || true
   if [ -n "${OOB_TARGET_ID:-}" ] && [ -n "${WINDOW_ID:-}" ]; then
@@ -38,8 +23,6 @@ cleanup() {
 if [ -z "${CDKRD_KEEP_STACK:-}" ]; then trap cleanup EXIT; fi
 fail() { echo "INTEG FAIL ($STACK): $*"; exit 1; }
 
-# entry lines inside the [Potential Drift] block (NOT the summary header — see the
-# grep -c gotcha in the hunt skill)
 drift_entries() {
   sed -n '/\[Potential Drift/,/^──/p' "$1" | grep -E '^\s+\S+ \(AWS::' || true
 }
@@ -74,9 +57,8 @@ printf 'dummy' > /tmp/cdkrd-oob-bundle.txt && (cd /tmp && rm -f cdkrd-oob-bundle
 aws s3 cp /tmp/cdkrd-oob-bundle.zip "s3://$BUNDLE_BUCKET/bundle.zip" --region "$REGION" >/dev/null || fail "oob bundle upload"
 aws elasticbeanstalk create-application-version --application-name cdkrd-hunt-eb-0803 \
   --version-label cdkrd-oob-ver --source-bundle "S3Bucket=$BUNDLE_BUCKET,S3Key=bundle.zip" --region "$REGION" >/dev/null || fail "oob create-application-version"
-# The OOB policy lands on the POLICY-LESS WriteCapacityUnits target: DynamoDB
-# dimensions allow only ONE TargetTracking policy per metric spec (the declared
-# read policy occupies the read metric) and reject CustomizedMetricSpecification.
+# DynamoDB allows one TargetTracking policy per metric, so the out-of-band one targets the
+# policy-less write dimension.
 aws application-autoscaling put-scaling-policy --policy-name cdkrd-oob-pol \
   --service-namespace dynamodb --resource-id "table/$TABLE_NAME" \
   --scalable-dimension dynamodb:table:WriteCapacityUnits --policy-type TargetTrackingScaling \

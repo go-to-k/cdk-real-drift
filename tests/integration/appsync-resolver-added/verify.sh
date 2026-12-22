@@ -1,19 +1,4 @@
 #!/usr/bin/env bash
-# cdk-real-drift `added` integ test for AppSync RESOLVERS (the AppSync CHILD_ENUMERATORS
-# member, extended from data sources to also enumerate resolvers).
-#   deploy fixture (GraphQL API + one declared NONE data source + one declared resolver
-#     on Query.ping) -> record -> CLEAN (the declared Query.ping resolver must NOT flag)
-#   -> create-resolver an undeclared resolver on Query.pong out of band -> check reports
-#      the resolver under [Potential Drift] and is NOT drift (exit 0) -> `record` snapshots
-#      it (proves CC GetResource + normalize for AWS::AppSync::Resolver) -> CLEAN
-#   -> create-resolver ANOTHER out-of-band resolver on Query.pung -> `revert
-#      --remove-unrecorded` DELETES it via Cloud Control DeleteResource -> check CLEAN
-#      -> destroy.
-# `cdk drift` / CFn drift detection miss this (template-only). A cleanup trap destroys the
-# stack even on failure; deleting the GraphQLApi cascades its resolvers (no orphans).
-#
-# Requires: AWS credentials, a bootstrapped account (CDKToolkit).
-# Usage:  cd tests/integration/appsync-resolver-added && npm install && bash verify.sh
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
@@ -24,11 +9,7 @@ CLI="node $ROOT/dist/cli.js"
 
 cleanup() {
   echo "--- cleanup ---"
-  # The recorded (kept, not reverted) out-of-band Query.pong resolver stays attached to
-  # the declared NONE data source and would block that DataSource's CFn deletion
-  # (DELETE_FAILED). Detach any non-declared resolvers first, then delete the stack;
-  # deleting the GraphQLApi cascades the rest (the declared Query.ping resolver), so no
-  # stack-external sweep is needed.
+  # Delete out-of-band resolvers first: they block deletion of the declared DataSource.
   if [ -n "${APIID:-}" ]; then
     for f in pong pung; do
       aws appsync delete-resolver --api-id "$APIID" --type-name Query --field-name "$f" \
@@ -65,17 +46,14 @@ echo "=== check should be CLEAN (declared Query.ping resolver must NOT flag) ===
 $CLI check "$STACK" --region "$REGION" --fail
 [ $? -eq 0 ] || fail "expected CLEAN (exit 0) right after record"
 
-# The GraphQLApi physical id is the ApiId, possibly an ARN. AppSync resolver/datasource
-# APIs want the bare api id; if the physical id is an ARN, take the trailing api-id segment.
+# The GraphQLApi physical id may be an ARN; AppSync APIs want the bare api id.
 APIPHYS="$(aws cloudformation describe-stack-resources --stack-name "$STACK" --region "$REGION" \
   --query "StackResources[?ResourceType=='AWS::AppSync::GraphQLApi'].PhysicalResourceId" --output text)"
 [ -n "$APIPHYS" ] || fail "could not resolve GraphQLApi physical id"
 APIID="$(echo "$APIPHYS" | awk -F/ '{print $NF}')"
-# Sanity: the bare api-id form must be accepted by list-data-sources.
 aws appsync list-data-sources --api-id "$APIID" --region "$REGION" >/dev/null 2>&1 || APIID="$APIPHYS"
 aws appsync list-data-sources --api-id "$APIID" --region "$REGION" >/dev/null || fail "list-data-sources rejected api id forms"
 
-# The NONE data source the resolvers attach to (the one declared by the fixture).
 DS="$(aws appsync list-data-sources --api-id "$APIID" --region "$REGION" --query 'dataSources[0].name' --output text)"
 [ -n "$DS" ] && [ "$DS" != "None" ] || fail "could not resolve a data source name for the resolvers"
 

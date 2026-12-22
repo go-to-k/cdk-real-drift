@@ -1,7 +1,3 @@
-// CDK app for the cdk-real-drift Step Functions false-positive integration test
-// (R88). Tricky declared property: DefinitionString — a (large) JSON string whose
-// live form may differ in key order / whitespace (R75 JSON-string handling). The
-// auto-created execution role also exercises policy canonicalization.
 import { App, Stack, Tags } from "aws-cdk-lib";
 import { DefinitionBody, Pass, StateMachine, Succeed } from "aws-cdk-lib/aws-stepfunctions";
 

@@ -1,12 +1,5 @@
-// CDK app for the cdk-real-drift synthetics-rich false-positive integration test.
-// A CloudWatch Synthetics Canary is a common uptime/API monitor. It folds a RunConfig,
-// a Schedule, ArtifactS3Location, and Code into AWS's model with defaults — a clean
-// `record`->`check` is a false-positive oracle for the Synthetics path. The runtime is
-// pinned via the escape hatch (`new Runtime(...)`) to a CURRENTLY non-deprecated
-// version (named CDK enum consts drift / deprecate, like the OpenSearch/RDS lesson);
-// verify with `aws synthetics describe-runtime-versions`. The canary uses its OWN
-// autoDelete artifacts bucket so teardown leaves no orphan (its custom-resource Lambda
-// log group + the canary's cwsyn-* log group both carry the cdkrd token for the sweep).
+// Runtime uses new Runtime() since CDK constants get deprecated; names carry the cdkrd token for
+// the log sweep.
 import { App, Duration, RemovalPolicy, Stack } from "aws-cdk-lib";
 import { Bucket } from "aws-cdk-lib/aws-s3";
 import {
